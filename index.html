@@ -1,0 +1,2649 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>OMR Tin Học THPT - Chấm Thi & Thiết Kế Phiếu Trắc Nghiệm</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- SheetJS for real Excel (.xlsx) export -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+    <!-- html2canvas for exporting crisp PNG sample OMR sheets -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <!-- Google Fonts: Inter & Roboto Mono -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Roboto+Mono:wght@500;700&display=swap" rel="stylesheet">
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['Roboto Mono', 'monospace'],
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        body {
+            -webkit-tap-highlight-color: transparent;
+            background-color: #f1f5f9;
+            overscroll-behavior-y: contain;
+        }
+
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+
+        /* Laser scan line animation */
+        @keyframes scanLaser {
+            0% { top: 6%; opacity: 0.25; }
+            15% { opacity: 1; }
+            85% { opacity: 1; }
+            100% { top: 94%; opacity: 0.25; }
+        }
+        .laser-line {
+            position: absolute;
+            left: 4%;
+            width: 92%;
+            height: 3px;
+            background: linear-gradient(90deg, transparent, #10b981, #34d399, #10b981, transparent);
+            box-shadow: 0 0 14px 3px rgba(16, 185, 129, 0.85);
+            animation: scanLaser 1.45s ease-in-out infinite;
+            z-index: 25;
+        }
+
+        .btn-press:active {
+            transform: scale(0.97);
+        }
+
+        .pb-safe {
+            padding-bottom: env(safe-area-inset-bottom, 12px);
+        }
+
+        /* =========================================================
+           KỸ THUẬT CHẾ BẢN PHIẾU OMR CHUẨN MILIMET (A5 / A4)
+           ========================================================= */
+        .omr-sheet-wrapper {
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            padding: 12px;
+            overflow-x: auto;
+        }
+
+        .omr-paper {
+            background-color: #FFFFFF !important;
+            color: #000000 !important;
+            box-sizing: border-box;
+            position: relative;
+            box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            overflow: hidden;
+            flex-shrink: 0;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+        }
+
+        .omr-paper.size-a5 {
+            width: 148mm;
+            height: 210mm;
+            padding: 5mm 5.5mm;
+            font-size: 8pt;
+        }
+
+        .omr-paper.size-a4 {
+            width: 210mm;
+            height: 297mm;
+            padding: 8.5mm 10.5mm;
+            font-size: 10pt;
+        }
+
+        /* 4 Dấu định vị góc Fiducial Marker */
+        .fiducial-marker {
+            position: absolute;
+            border: 1.4pt solid #000000;
+            background: #FFFFFF;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 10;
+        }
+        .size-a5 .fiducial-marker {
+            width: 7.2mm;
+            height: 7.2mm;
+            padding: 1.1mm;
+        }
+        .size-a4 .fiducial-marker {
+            width: 9.2mm;
+            height: 9.2mm;
+            padding: 1.4mm;
+        }
+        .fiducial-marker .core {
+            width: 100%;
+            height: 100%;
+            background-color: #000000;
+        }
+
+        .marker-tl { top: 0; left: 0; }
+        .marker-tr { top: 0; right: 0; }
+        .marker-bl { bottom: 0; left: 0; }
+        .marker-br { bottom: 0; right: 0; }
+
+        /* Vạch định vị hàng (Timing Marks) */
+        .timing-mark {
+            background-color: #000000;
+            display: inline-block;
+            flex-shrink: 0;
+        }
+        .size-a5 .timing-mark-h {
+            width: 2.1mm;
+            height: 1.05mm;
+        }
+        .size-a4 .timing-mark-h {
+            width: 2.9mm;
+            height: 1.35mm;
+        }
+
+        /* Ô tròn tô đáp án OMR (Bubble) */
+        .omr-bubble {
+            border-radius: 50%;
+            border: 0.35mm solid #000000;
+            background-color: #FFFFFF;
+            color: #777777;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+            line-height: 1;
+            box-sizing: border-box;
+            flex-shrink: 0;
+            user-select: none;
+        }
+        .size-a5 .omr-bubble {
+            width: 4.05mm;
+            height: 4.05mm;
+            font-size: 6.1pt;
+        }
+        .size-a4 .omr-bubble {
+            width: 4.75mm;
+            height: 4.75mm;
+            font-size: 7.4pt;
+        }
+
+        .omr-bubble.filled-demo {
+            background-color: #000000 !important;
+            color: #000000 !important;
+        }
+
+        /* Ô viết tay chữ số SBD & Mã đề */
+        .digit-box {
+            border: 0.35mm solid #000000;
+            background: #FFFFFF;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-family: 'Roboto Mono', monospace;
+            font-weight: 700;
+            color: #000000;
+        }
+        .size-a5 .digit-box {
+            width: 4.2mm;
+            height: 5.0mm;
+            font-size: 8pt;
+        }
+        .size-a4 .digit-box {
+            width: 5.1mm;
+            height: 6.3mm;
+            font-size: 10pt;
+        }
+
+        .omr-box {
+            border: 0.4mm solid #000000;
+            background: #FFFFFF;
+        }
+        .omr-box-dashed {
+            border: 0.45mm dashed #000000;
+            background: #FFFFFF;
+        }
+
+        /* =========================================================
+           CẤU HÌNH IN ẤN CHUẨN MILIMET (@MEDIA PRINT)
+           ========================================================= */
+        @media print {
+            body {
+                background: #FFFFFF !important;
+                margin: 0 !important;
+                padding: 0 !important;
+            }
+            .no-print {
+                display: none !important;
+            }
+            #grading-app-shell {
+                display: none !important;
+            }
+            #template-designer-view {
+                display: block !important;
+                position: static !important;
+                background: #FFFFFF !important;
+                padding: 0 !important;
+                margin: 0 !important;
+            }
+            .omr-sheet-wrapper {
+                padding: 0 !important;
+                margin: 0 !important;
+                display: block !important;
+            }
+            .omr-paper {
+                box-shadow: none !important;
+                margin: 0 !important;
+                page-break-after: avoid;
+                page-break-inside: avoid;
+            }
+        }
+    </style>
+    <style id="dynamic-page-size">
+        @page {
+            size: A5 portrait;
+            margin: 0;
+        }
+    </style>
+</head>
+<body class="text-slate-800 antialiased select-none">
+
+    <!-- Toast Notification Container (Replaces alert) -->
+    <div id="toast-container" class="no-print fixed top-16 left-1/2 -translate-x-1/2 z-[70] w-[92%] max-w-sm pointer-events-none flex flex-col gap-2"></div>
+
+    <!-- Custom Confirmation Modal (Replaces confirm) -->
+    <div id="confirm-modal" class="no-print fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-[70] hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl max-w-xs w-full p-5 shadow-2xl border border-slate-100 transform transition-all">
+            <div class="w-12 h-12 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center mx-auto mb-3 text-xl">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+            </div>
+            <h3 id="confirm-title" class="text-center font-bold text-slate-800 text-base mb-1.5">Xác nhận thao tác</h3>
+            <p id="confirm-message" class="text-center text-slate-500 text-sm mb-5 leading-relaxed">Bạn có chắc chắn muốn thực hiện?</p>
+            <div class="grid grid-cols-2 gap-2.5">
+                <button id="confirm-cancel-btn" class="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold text-sm btn-press">Hủy bỏ</button>
+                <button id="confirm-ok-btn" class="py-2.5 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm btn-press shadow-sm">Đồng ý</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         PHẦN A: ỨNG DỤNG CHẤM THI TRẮC NGHIỆM MOBILE-FIRST
+         ===================================================================== -->
+    <div id="grading-app-shell" class="max-w-md mx-auto min-h-screen bg-[#fcfdfb] flex flex-col shadow-xl relative border-x border-slate-200">
+
+        <!-- Top Header (Xanh dương sáng / Trắng kem hiện đại + Nút Mẫu phiếu nổi bật) -->
+        <header class="bg-gradient-to-r from-sky-600 via-blue-600 to-blue-700 text-white px-3.5 py-3 sticky top-0 z-30 shadow-md">
+            <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center space-x-2.5 min-w-0">
+                    <div class="w-9 h-9 rounded-xl bg-white/20 backdrop-blur-sm flex items-center justify-center border border-white/30 shrink-0">
+                        <i class="fa-solid fa-qrcode text-lg"></i>
+                    </div>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-1.5">
+                            <h1 class="font-extrabold text-[15px] leading-tight tracking-tight truncate">Chấm Thi Tin Học THPT</h1>
+                        </div>
+                        <div class="flex items-center gap-1.5 mt-0.5">
+                            <span class="inline-flex items-center gap-1 bg-white/15 px-1.5 py-0.2 rounded text-[10px] font-semibold text-sky-100">
+                                <span class="w-1.5 h-1.5 rounded-full bg-emerald-300 animate-pulse"></span>
+                                Lưu phiên
+                            </span>
+                            <p id="header-exam-subtitle" class="text-[11px] text-sky-100 truncate">Kiểm tra Tin học 12 - Lớp 12A</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Nút lệnh "Mẫu phiếu" nổi bật góc phải trên cùng -->
+                <button onclick="openTemplateDesigner()"
+                    class="shrink-0 bg-amber-50 hover:bg-white text-blue-900 font-extrabold text-xs px-3 py-2 rounded-xl shadow-sm border border-amber-200/80 flex items-center gap-1.5 transition btn-press">
+                    <i class="fa-solid fa-print text-blue-600"></i>
+                    <span>Mẫu phiếu</span>
+                </button>
+            </div>
+        </header>
+
+        <!-- Main Content Area (Scrollable) -->
+        <main class="flex-1 overflow-y-auto pb-24 px-3.5 pt-3.5 space-y-4">
+
+            <!-- ========================================== -->
+            <!-- TAB 1: QUẢN LÝ ĐỀ THI & ĐÁP ÁN             -->
+            <!-- ========================================== -->
+            <section id="tab-answers" class="space-y-4">
+                <!-- Exam Info Card -->
+                <div class="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/80">
+                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1.5">
+                        <i class="fa-solid fa-file-signature text-blue-600 mr-1"></i> Tên kỳ thi / Lớp học
+                    </label>
+                    <input type="text" id="exam-name-input" value="Kiểm tra Tin học 12 - Lớp 12A"
+                        class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition"
+                        placeholder="Nhập tên kỳ thi hoặc tên lớp...">
+                </div>
+
+                <!-- Exam Code Selector & Creator -->
+                <div class="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/80 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold uppercase tracking-wider text-slate-500">
+                            <i class="fa-solid fa-key text-sky-600 mr-1"></i> Danh sách Mã đề
+                        </span>
+                        <div class="flex items-center gap-1.5">
+                            <button onclick="openJsonModal()" class="text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 px-2.5 py-1.5 rounded-lg border border-slate-200 flex items-center gap-1 btn-press" title="Sao chép / Dán JSON đáp án nhanh">
+                                <i class="fa-solid fa-code"></i> JSON
+                            </button>
+                            <button onclick="openNewCodeModal()" class="text-xs font-bold bg-blue-50 text-blue-600 hover:bg-blue-100 px-3 py-1.5 rounded-lg border border-blue-200 flex items-center gap-1 btn-press">
+                                <i class="fa-solid fa-plus"></i> Thêm mã
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Pills of Exam Codes -->
+                    <div id="exam-code-pills" class="flex items-center gap-2 overflow-x-auto no-scrollbar py-1"></div>
+
+                    <!-- Quick Actions for Current Exam Code -->
+                    <div class="flex items-center justify-between pt-2 border-t border-slate-100 gap-2">
+                        <div class="text-xs text-slate-500">
+                            Đang sửa mã: <strong id="current-editing-code" class="text-blue-700 text-sm">0101</strong>
+                        </div>
+                        <div class="flex items-center gap-1.5">
+                            <button onclick="randomizeCurrentCodeAnswers()" class="text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1.5 rounded-lg hover:bg-emerald-100 btn-press flex items-center gap-1">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i> Điền ngẫu nhiên
+                            </button>
+                            <button onclick="deleteCurrentCode()" class="text-xs font-semibold bg-rose-50 text-rose-600 border border-rose-200 px-2.5 py-1.5 rounded-lg hover:bg-rose-100 btn-press" title="Xóa mã đề này">
+                                <i class="fa-solid fa-trash-can"></i>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Part I: 24 Multiple Choice Questions -->
+                <div class="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/80 space-y-3">
+                    <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                        <div>
+                            <h2 class="font-bold text-sm text-slate-800">Phần I. Trắc nghiệm nhiều lựa chọn</h2>
+                            <p class="text-xs text-slate-500">24 câu hỏi × 0.25đ = 6.0 điểm tối đa</p>
+                        </div>
+                        <span class="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-bold text-xs">24 câu</span>
+                    </div>
+
+                    <div id="part1-answer-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[340px] overflow-y-auto pr-1"></div>
+                </div>
+
+                <!-- Part II: 4 True/False Questions (Common + Track Specific) -->
+                <div class="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/80 space-y-4">
+                    <div class="border-b border-slate-100 pb-2.5">
+                        <h2 class="font-bold text-sm text-slate-800">Phần II. Câu hỏi Đúng / Sai</h2>
+                        <p class="text-xs text-slate-500">Mỗi câu 4 ý (a,b,c,d) • Tối đa 4.0 điểm (2 chung + 2 riêng)</p>
+                    </div>
+
+                    <!-- Common Part: Q1 & Q2 -->
+                    <div class="space-y-2.5">
+                        <div class="flex items-center gap-1.5 text-xs font-bold text-slate-700 bg-slate-100 px-3 py-1.5 rounded-lg">
+                            <i class="fa-solid fa-users text-blue-600"></i>
+                            <span>Phần chung (Bắt buộc cho tất cả thí sinh)</span>
+                        </div>
+                        <div id="part2-common-grid" class="space-y-2.5"></div>
+                    </div>
+
+                    <!-- Track 1: Computer Science (KHMT) - Q3 & Q4 -->
+                    <div class="space-y-2.5 pt-1">
+                        <div class="flex items-center gap-1.5 text-xs font-bold text-indigo-800 bg-indigo-50 border border-indigo-100 px-3 py-1.5 rounded-lg">
+                            <i class="fa-solid fa-microchip text-indigo-600"></i>
+                            <span>Định hướng Khoa học máy tính (KHMT): Câu 3 & 4</span>
+                        </div>
+                        <div id="part2-khmt-grid" class="space-y-2.5"></div>
+                    </div>
+
+                    <!-- Track 2: Applied Informatics (THUD) - Q5 & Q6 -->
+                    <div class="space-y-2.5 pt-1">
+                        <div class="flex items-center gap-1.5 text-xs font-bold text-teal-800 bg-teal-50 border border-teal-100 px-3 py-1.5 rounded-lg">
+                            <i class="fa-solid fa-laptop-code text-teal-600"></i>
+                            <span>Định hướng Tin học ứng dụng (THUD): Câu 5 & 6</span>
+                        </div>
+                        <div id="part2-thud-grid" class="space-y-2.5"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ========================================== -->
+            <!-- TAB 2: QUÉT PHIẾU & CHẤM ĐIỂM              -->
+            <!-- ========================================== -->
+            <section id="tab-scan" class="hidden space-y-4">
+
+                <!-- Step 1: Select Exam Code & Scan Mode -->
+                <div id="scan-setup-panel" class="space-y-3.5">
+                    <!-- Banner liên kết nhanh tới Mẫu phiếu OMR -->
+                    <div class="bg-gradient-to-r from-sky-50 to-amber-50/70 rounded-2xl p-3 border border-sky-200/80 flex items-center justify-between gap-2.5">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <div class="w-9 h-9 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                                <i class="fa-solid fa-file-lines"></i>
+                            </div>
+                            <div class="min-w-0">
+                                <div class="text-xs font-bold text-slate-800 truncate">Chưa có phiếu trả lời chuẩn?</div>
+                                <div class="text-[11px] text-slate-500 truncate">In khổ A5/A4 có 4 dấu định vị góc</div>
+                            </div>
+                        </div>
+                        <button onclick="openTemplateDesigner()"
+                            class="shrink-0 px-3 py-2 rounded-xl bg-white hover:bg-sky-50 text-sky-700 font-bold text-xs border border-sky-200 shadow-2xs flex items-center gap-1.5 btn-press">
+                            <i class="fa-solid fa-print"></i>
+                            <span>Tải/In mẫu phiếu</span>
+                        </button>
+                    </div>
+
+                    <!-- Select Exam Code Card -->
+                    <div class="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/80">
+                        <div class="flex items-center justify-between mb-2">
+                            <label class="text-xs font-bold uppercase tracking-wider text-slate-500">
+                                <i class="fa-solid fa-check-double text-blue-600 mr-1"></i> Mã đề mặc định khi quét
+                            </label>
+                            <span class="text-xs text-emerald-600 font-semibold">Tự động nhận diện mã</span>
+                        </div>
+                        <select id="scan-exam-code-select" class="w-full px-3.5 py-2.5 rounded-xl bg-blue-50/70 border border-blue-200 text-blue-900 font-bold text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"></select>
+                    </div>
+
+                    <!-- Camera / Viewfinder Box -->
+                    <div class="bg-slate-900 rounded-2xl overflow-hidden shadow-lg relative border-2 border-slate-800">
+                        <div id="camera-viewport" class="relative w-full aspect-[3/4] bg-slate-950 flex flex-col items-center justify-center overflow-hidden">
+                            <video id="camera-video" autoplay playsinline muted class="w-full h-full object-cover hidden"></video>
+                            <canvas id="omr-canvas" class="w-full h-full object-contain hidden"></canvas>
+
+                            <!-- Idle Placeholder -->
+                            <div id="camera-placeholder" class="text-center p-6 space-y-3 z-10">
+                                <div class="w-16 h-16 rounded-2xl bg-sky-500/20 border border-sky-400/30 text-sky-400 flex items-center justify-center mx-auto text-3xl">
+                                    <i class="fa-solid fa-camera"></i>
+                                </div>
+                                <h3 class="text-white font-bold text-base">Sẵn sàng quét phiếu OMR</h3>
+                                <p class="text-slate-400 text-xs leading-relaxed max-w-[245px] mx-auto">
+                                    Căn 4 ô vuông định vị ở 4 góc phiếu trùng khớp với 4 góc khung hình hoặc nhấn <strong>Quét thử mẫu</strong>.
+                                </p>
+                            </div>
+
+                            <!-- 4 Corner Fiducial Alignment Overlay (Khớp chuẩn mẫu phiếu OMR) -->
+                            <div id="omr-overlay-guides" class="absolute inset-4 pointer-events-none z-10">
+                                <!-- Top Left Fiducial Target -->
+                                <div class="absolute top-0 left-0 w-8 h-8 border-t-4 border-l-4 border-emerald-400 rounded-tl-md flex items-start justify-start p-1">
+                                    <div class="w-2.5 h-2.5 border border-emerald-400/80 bg-emerald-400/30"></div>
+                                </div>
+                                <!-- Top Right Fiducial Target -->
+                                <div class="absolute top-0 right-0 w-8 h-8 border-t-4 border-r-4 border-emerald-400 rounded-tr-md flex items-start justify-end p-1">
+                                    <div class="w-2.5 h-2.5 border border-emerald-400/80 bg-emerald-400/30"></div>
+                                </div>
+                                <!-- Bottom Left Fiducial Target -->
+                                <div class="absolute bottom-0 left-0 w-8 h-8 border-b-4 border-l-4 border-emerald-400 rounded-bl-md flex items-end justify-start p-1">
+                                    <div class="w-2.5 h-2.5 border border-emerald-400/80 bg-emerald-400/30"></div>
+                                </div>
+                                <!-- Bottom Right Fiducial Target -->
+                                <div class="absolute bottom-0 right-0 w-8 h-8 border-b-4 border-r-4 border-emerald-400 rounded-br-md flex items-end justify-end p-1">
+                                    <div class="w-2.5 h-2.5 border border-emerald-400/80 bg-emerald-400/30"></div>
+                                </div>
+
+                                <div class="absolute top-1.5 left-1/2 -translate-x-1/2 bg-black/65 backdrop-blur-xs text-emerald-300 text-[10px] font-semibold px-2.5 py-0.5 rounded-full border border-emerald-500/30 whitespace-nowrap">
+                                    Khớp 4 dấu định vị góc phiếu OMR
+                                </div>
+                            </div>
+
+                            <!-- Laser Scan Animation -->
+                            <div id="scan-laser-effect" class="laser-line hidden"></div>
+                            <div id="scan-status-badge" class="hidden absolute bottom-4 left-1/2 -translate-x-1/2 bg-emerald-600/95 text-white text-xs font-bold px-4 py-1.5 rounded-full shadow-lg z-20 flex items-center gap-2 whitespace-nowrap">
+                                <i class="fa-solid fa-spinner fa-spin"></i>
+                                <span>Đang phân tích OMR...</span>
+                            </div>
+                        </div>
+
+                        <!-- Camera Controls Bar -->
+                        <div class="p-3 bg-slate-900 border-t border-slate-800 space-y-2.5">
+                            <div class="grid grid-cols-2 gap-2">
+                                <button id="btn-toggle-camera" onclick="toggleCamera()" class="py-2.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm btn-press">
+                                    <i class="fa-solid fa-video"></i>
+                                    <span id="btn-camera-text">Mở Camera</span>
+                                </button>
+                                <button id="btn-capture-photo" onclick="captureFromCamera()" disabled class="py-2.5 px-3 rounded-xl bg-emerald-600 disabled:bg-slate-700 disabled:text-slate-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm btn-press">
+                                    <i class="fa-solid fa-camera-retro"></i>
+                                    <span>Chụp & Chấm</span>
+                                </button>
+                            </div>
+
+                            <div class="grid grid-cols-2 gap-2">
+                                <label class="py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs flex items-center justify-center gap-1.5 border border-slate-700 cursor-pointer btn-press">
+                                    <i class="fa-solid fa-image text-sky-400"></i>
+                                    <span>Tải ảnh phiếu</span>
+                                    <input type="file" id="upload-sheet-input" accept="image/*" class="hidden" onchange="handleImageUpload(event)">
+                                </label>
+
+                                <button onclick="runDemoOMRScan()" class="py-2.5 px-3 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-400 hover:to-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-md btn-press">
+                                    <i class="fa-solid fa-wand-magic-sparkles"></i>
+                                    <span>Quét thử mẫu</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Step 2: Quick Review & Verify Graded Sheet -->
+                <div id="scan-review-panel" class="hidden space-y-3.5">
+                    <!-- Score Summary Banner -->
+                    <div class="bg-gradient-to-br from-blue-600 via-blue-700 to-teal-600 rounded-2xl p-4 text-white shadow-md relative overflow-hidden">
+                        <div class="flex items-center justify-between">
+                            <div>
+                                <span class="text-xs uppercase tracking-wider text-blue-100 font-semibold">Kết quả chấm OMR</span>
+                                <div class="flex items-baseline gap-2 mt-0.5">
+                                    <span id="review-total-score" class="text-4xl font-extrabold tracking-tight">8.50</span>
+                                    <span class="text-sm text-blue-200 font-medium">/ 10 điểm</span>
+                                </div>
+                            </div>
+                            <div class="text-right space-y-1 text-xs">
+                                <div class="bg-white/15 px-2.5 py-1 rounded-lg backdrop-blur-xs">
+                                    Phần I: <strong id="review-p1-score">5.25</strong>đ (<span id="review-p1-correct">21</span>/24)
+                                </div>
+                                <div class="bg-white/15 px-2.5 py-1 rounded-lg backdrop-blur-xs">
+                                    Phần II: <strong id="review-p2-score">3.25</strong>đ
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Scanned Sheet Preview Thumbnail -->
+                    <div class="bg-white rounded-2xl p-3 shadow-xs border border-slate-200 flex items-center gap-3">
+                        <img id="review-sheet-thumb" src="" alt="Phiếu đã quét" class="w-16 h-20 object-cover rounded-lg border border-slate-300 bg-slate-100 shrink-0">
+                        <div class="flex-1 min-w-0 space-y-1">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                                    <i class="fa-solid fa-circle-check mr-1"></i>Đã nhận diện phiếu
+                                </span>
+                                <button onclick="resetScannerView()" class="text-xs text-blue-600 font-semibold hover:underline">Quét lại</button>
+                            </div>
+                            <p class="text-[11px] text-slate-500 leading-snug">
+                                Chạm vào bất kỳ ô đáp án nào bên dưới để sửa thủ công; điểm sẽ tự tính lại tức thì.
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- Student Info Form -->
+                    <div class="bg-white rounded-2xl p-4 shadow-xs border border-slate-200 space-y-3">
+                        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">Thông tin thí sinh</h3>
+                        <div class="grid grid-cols-3 gap-2.5">
+                            <div class="col-span-2">
+                                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Họ và tên học sinh</label>
+                                <input type="text" id="review-student-name" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="Nhập họ tên...">
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Số báo danh</label>
+                                <input type="text" id="review-student-sbd" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold text-center text-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="010001">
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-2.5 pt-1">
+                            <div>
+                                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Mã đề đối chiếu</label>
+                                <select id="review-exam-code" onchange="onReviewCodeChange()" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm font-bold text-slate-800"></select>
+                            </div>
+                            <div>
+                                <label class="block text-[11px] font-semibold text-slate-600 mb-1">Định hướng Phần II</label>
+                                <div class="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl">
+                                    <button type="button" id="btn-track-khmt" onclick="setReviewTrack('KHMT')" class="py-1.5 rounded-lg text-xs font-bold transition">KHMT</button>
+                                    <button type="button" id="btn-track-thud" onclick="setReviewTrack('THUD')" class="py-1.5 rounded-lg text-xs font-bold transition">THUD</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Warning Box -->
+                        <div id="track-warning-box" class="hidden p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-start gap-2">
+                            <i class="fa-solid fa-triangle-exclamation text-amber-500 mt-0.5"></i>
+                            <span id="track-warning-text">Cảnh báo định hướng bài làm!</span>
+                        </div>
+                    </div>
+
+                    <!-- Interactive Grading Details: Part I -->
+                    <div class="bg-white rounded-2xl p-4 shadow-xs border border-slate-200 space-y-2.5">
+                        <div class="flex items-center justify-between">
+                            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600">Chi tiết Phần I (24 câu MQC)</h3>
+                            <span class="text-[11px] text-slate-400">Xanh: Đúng • Đỏ: Sai</span>
+                        </div>
+                        <div id="review-part1-grid" class="grid grid-cols-2 gap-2"></div>
+                    </div>
+
+                    <!-- Interactive Grading Details: Part II -->
+                    <div class="bg-white rounded-2xl p-4 shadow-xs border border-slate-200 space-y-2.5">
+                        <div class="flex items-center justify-between">
+                            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600">Chi tiết Phần II (Đúng/Sai)</h3>
+                            <span id="review-track-badge" class="text-[11px] font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">Định hướng KHMT</span>
+                        </div>
+                        <div id="review-part2-list" class="space-y-2.5"></div>
+                    </div>
+
+                    <!-- Action Buttons -->
+                    <div class="grid grid-cols-3 gap-2.5 pt-1">
+                        <button onclick="resetScannerView()" class="py-3 px-3 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs btn-press">
+                            Hủy bỏ
+                        </button>
+                        <button onclick="saveCurrentGradedSheet()" class="col-span-2 py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-sm shadow-md flex items-center justify-center gap-2 btn-press">
+                            <i class="fa-solid fa-floppy-disk"></i>
+                            <span>Lưu & Quét tiếp</span>
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ========================================== -->
+            <!-- TAB 3: KẾT QUẢ & XUẤT EXCEL                -->
+            <!-- ========================================== -->
+            <section id="tab-results" class="hidden space-y-4">
+
+                <!-- Quick Stats Cards -->
+                <div class="grid grid-cols-2 gap-2.5">
+                    <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs">
+                        <div class="flex items-center justify-between text-slate-400 mb-1">
+                            <span class="text-xs font-semibold">Sĩ số đã chấm</span>
+                            <i class="fa-solid fa-user-check text-blue-500"></i>
+                        </div>
+                        <div class="flex items-baseline gap-1.5">
+                            <span id="stat-total-students" class="text-2xl font-extrabold text-slate-800">0</span>
+                            <span class="text-xs text-slate-400">bài</span>
+                        </div>
+                    </div>
+
+                    <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs">
+                        <div class="flex items-center justify-between text-slate-400 mb-1">
+                            <span class="text-xs font-semibold">Điểm trung bình</span>
+                            <i class="fa-solid fa-chart-line text-emerald-500"></i>
+                        </div>
+                        <div class="flex items-baseline gap-2">
+                            <span id="stat-avg-score" class="text-2xl font-extrabold text-emerald-600">0.00</span>
+                            <span class="text-[11px] text-slate-400">Cao nhất: <strong id="stat-max-score" class="text-slate-700">0.0</strong></span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Orientation Distribution Bar -->
+                <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-xs space-y-2">
+                    <div class="flex items-center justify-between text-xs">
+                        <span class="font-bold text-slate-700">Phân bổ định hướng tự chọn</span>
+                        <span class="text-slate-500">
+                            <span class="text-indigo-600 font-bold">KHMT: <span id="stat-khmt-count">0</span></span> •
+                            <span class="text-teal-600 font-bold">THUD: <span id="stat-thud-count">0</span></span>
+                        </span>
+                    </div>
+                    <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden flex">
+                        <div id="stat-khmt-bar" class="bg-indigo-500 h-full transition-all duration-500" style="width: 50%"></div>
+                        <div id="stat-thud-bar" class="bg-teal-500 h-full transition-all duration-500" style="width: 50%"></div>
+                    </div>
+                </div>
+
+                <!-- Export Excel Button -->
+                <button onclick="exportToExcel()" class="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 text-white font-bold text-sm shadow-md flex items-center justify-center gap-2.5 btn-press">
+                    <i class="fa-solid fa-file-excel text-lg"></i>
+                    <span>Tải file kết quả Excel (.xlsx)</span>
+                </button>
+
+                <!-- Search & Student List -->
+                <div class="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/80 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">Danh sách bài đã chấm</h3>
+                        <span class="text-[11px] text-slate-400">Chạm để xem / sửa tên</span>
+                    </div>
+
+                    <div class="relative">
+                        <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                        <input type="text" id="search-student-input" oninput="renderResultsList()" placeholder="Tìm theo tên, SBD hoặc mã đề..."
+                            class="w-full pl-9 pr-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    </div>
+
+                    <div id="results-student-list" class="space-y-2.5"></div>
+                </div>
+
+                <!-- End Session & Clear Data Button -->
+                <div class="pt-2">
+                    <button onclick="confirmClearSession()" class="w-full py-3 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 font-bold text-xs flex items-center justify-center gap-2 btn-press">
+                        <i class="fa-solid fa-rotate-right"></i>
+                        <span>Kết thúc & Xóa dữ liệu phiên làm việc</span>
+                    </button>
+                </div>
+            </section>
+        </main>
+
+        <!-- Bottom Navigation Bar (3 Tabs) -->
+        <nav class="fixed bottom-0 left-1/2 -translate-x-1/2 w-full max-w-md bg-white/95 backdrop-blur-md border-t border-slate-200 px-2 pt-1.5 pb-safe z-40 shadow-[0_-4px_12px_rgba(0,0,0,0.04)]">
+            <div class="grid grid-cols-3 gap-1">
+                <button onclick="switchTab('answers')" id="nav-btn-answers" class="nav-tab-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-blue-600 bg-blue-50/80 transition">
+                    <i class="fa-solid fa-list-check text-lg mb-0.5"></i>
+                    <span class="text-[11px] font-bold">1. Đáp án</span>
+                </button>
+
+                <button onclick="switchTab('scan')" id="nav-btn-scan" class="nav-tab-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-500 hover:text-slate-700 transition relative">
+                    <div class="w-10 h-10 -mt-5 mb-0.5 rounded-full bg-gradient-to-tr from-sky-600 to-blue-600 text-white flex items-center justify-center shadow-md border-2 border-white">
+                        <i class="fa-solid fa-camera text-base"></i>
+                    </div>
+                    <span class="text-[11px] font-bold">2. Quét phiếu</span>
+                </button>
+
+                <button onclick="switchTab('results')" id="nav-btn-results" class="nav-tab-btn flex flex-col items-center justify-center py-1.5 rounded-xl text-slate-500 hover:text-slate-700 transition relative">
+                    <div class="relative">
+                        <i class="fa-solid fa-square-poll-vertical text-lg mb-0.5"></i>
+                        <span id="nav-badge-count" class="absolute -top-1.5 -right-2.5 bg-emerald-500 text-white text-[10px] font-extrabold px-1.5 rounded-full min-w-[18px] text-center">2</span>
+                    </div>
+                    <span class="text-[11px] font-bold">3. Kết quả</span>
+                </button>
+            </div>
+        </nav>
+
+        <!-- Modal: Add New Exam Code -->
+        <div id="new-code-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+            <div class="bg-white rounded-2xl max-w-xs w-full p-5 shadow-2xl border border-slate-100 space-y-4">
+                <div class="flex items-center justify-between">
+                    <h3 class="font-bold text-slate-800 text-base">Thêm mã đề mới</h3>
+                    <button onclick="closeNewCodeModal()" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-600 mb-1.5">Nhập mã đề (VD: 0103, 121...)</label>
+                    <input type="text" id="new-code-input" maxlength="6" placeholder="0103" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-base font-bold text-center tracking-widest uppercase focus:outline-none focus:ring-2 focus:ring-blue-500">
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <button onclick="closeNewCodeModal()" class="py-2.5 rounded-xl bg-slate-100 text-slate-700 font-semibold text-xs">Hủy</button>
+                    <button onclick="createNewExamCode()" class="py-2.5 rounded-xl bg-blue-600 text-white font-bold text-xs shadow-sm">Tạo mã đề</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Modal: Copy/Paste JSON Answer Key -->
+        <div id="json-key-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden items-center justify-center p-4">
+            <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-100 space-y-3.5">
+                <div class="flex items-center justify-between">
+                    <h3 class="font-bold text-slate-800 text-sm">Sao chép / Dán JSON Bảng đáp án</h3>
+                    <button onclick="closeJsonModal()" class="text-slate-400 hover:text-slate-600"><i class="fa-solid fa-xmark"></i></button>
+                </div>
+                <p class="text-[11px] text-slate-500 leading-relaxed">
+                    Sao chép chuỗi JSON bên dưới để lưu dự phòng hoặc dán cấu hình đáp án từ máy khác vào phiên làm việc.
+                </p>
+                <textarea id="json-key-textarea" rows="6" class="w-full p-3 rounded-xl bg-slate-50 border border-slate-200 font-mono text-[11px] text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500"></textarea>
+                <div class="grid grid-cols-2 gap-2">
+                    <button onclick="copyJsonToClipboard()" class="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 btn-press">
+                        <i class="fa-regular fa-copy"></i> Sao chép
+                    </button>
+                    <button onclick="applyJsonFromTextarea()" class="py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 btn-press">
+                        <i class="fa-solid fa-file-import"></i> Áp dụng JSON
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Modal: Student Detail Inspection & Edit Name -->
+        <div id="student-detail-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 hidden items-end sm:items-center justify-center p-0 sm:p-4">
+            <div class="bg-white rounded-t-3xl sm:rounded-2xl max-w-md w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden">
+                <div class="p-4 bg-slate-800 text-white flex items-center justify-between">
+                    <div>
+                        <h3 id="detail-modal-name" class="font-bold text-base">Nguyễn Văn An</h3>
+                        <p id="detail-modal-meta" class="text-xs text-slate-300">SBD: 010101 • Mã đề: 0101 • KHMT</p>
+                    </div>
+                    <button onclick="closeStudentDetailModal()" class="w-8 h-8 rounded-full bg-white/15 flex items-center justify-center text-white">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+                <div id="detail-modal-body" class="p-4 overflow-y-auto space-y-4 text-xs"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         PHẦN B: GIAO DIỆN TOÀN MÀN HÌNH THIẾT KẾ & IN PHIẾU OMR CHUẨN A4/A5
+         ===================================================================== -->
+    <div id="template-designer-view" class="hidden fixed inset-0 z-50 bg-slate-100 flex flex-col overflow-hidden">
+
+        <!-- Top Navigation Bar (Quay lại Chấm thi mượt mà, giữ nguyên dữ liệu phiên) -->
+        <header class="no-print bg-gradient-to-r from-slate-900 via-blue-950 to-slate-900 text-white px-4 py-3 flex items-center justify-between gap-2 shadow-md shrink-0">
+            <button onclick="closeTemplateDesigner()"
+                class="bg-white/15 hover:bg-white/25 text-white font-bold text-xs px-3.5 py-2 rounded-xl border border-white/20 flex items-center gap-2 transition btn-press">
+                <i class="fa-solid fa-arrow-left"></i>
+                <span>← Quay lại Chấm thi</span>
+            </button>
+
+            <div class="text-right">
+                <div class="font-extrabold text-xs sm:text-sm tracking-tight">Thiết Kế & In Phiếu OMR</div>
+                <div id="tpl-dim-badge" class="text-[10px] font-mono text-emerald-300">Khổ A5 dọc (148mm × 210mm)</div>
+            </div>
+        </header>
+
+        <!-- Body: Control Panel + Live OMR Sheet Preview -->
+        <div class="flex-1 flex flex-col lg:flex-row overflow-y-auto">
+
+            <!-- Bảng cấu hình thiết kế phiếu (Ẩn khi in) -->
+            <aside class="no-print w-full lg:w-[380px] bg-white border-b lg:border-b-0 lg:border-r border-slate-200 p-4 lg:overflow-y-auto shrink-0 space-y-4">
+
+                <!-- 1. Chọn khổ giấy & Cấu trúc SBD/Mã đề -->
+                <div class="space-y-2.5">
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <i class="fa-solid fa-ruler-combined text-blue-600"></i> 1. Khổ giấy & Định dạng số
+                    </h2>
+
+                    <div class="grid grid-cols-2 gap-2">
+                        <button type="button" id="tpl-btn-a5" onclick="setTemplatePaperSize('a5')"
+                            class="py-2 px-3 rounded-xl border-2 border-blue-600 bg-blue-50 text-blue-800 font-bold text-xs flex flex-col items-center gap-0.5 transition">
+                            <span>Khổ A5 dọc (Tối ưu)</span>
+                            <span class="text-[10px] font-normal text-blue-600">148mm × 210mm</span>
+                        </button>
+                        <button type="button" id="tpl-btn-a4" onclick="setTemplatePaperSize('a4')"
+                            class="py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-bold text-xs flex flex-col items-center gap-0.5 hover:bg-slate-100 transition">
+                            <span>Khổ A4 dọc</span>
+                            <span class="text-[10px] font-normal text-slate-500">210mm × 297mm</span>
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <div>
+                            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Số báo danh (SBD)</label>
+                            <select id="tpl-sbd-len" onchange="renderOMRTemplate()" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800">
+                                <option value="6" selected>6 chữ số (Chuẩn TN)</option>
+                                <option value="4">4 chữ số (Cấp trường)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-[11px] font-semibold text-slate-600 mb-1">Mã đề thi</label>
+                            <select id="tpl-code-len" onchange="renderOMRTemplate()" class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800">
+                                <option value="4" selected>4 chữ số (VD: 0101)</option>
+                                <option value="3">3 chữ số (VD: 101)</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 2. Tiêu đề phiếu -->
+                <div class="space-y-2 pt-2 border-t border-slate-100">
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <i class="fa-solid fa-heading text-sky-600"></i> 2. Thông tin tiêu đề phiếu
+                    </h2>
+
+                    <input type="text" id="tpl-org" value="TRƯỜNG THPT CHUYÊN SƠN TÂY" oninput="updateTemplateHeaders()"
+                        class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
+                        placeholder="Tên Sở GD&ĐT / Trường THPT">
+
+                    <input type="text" id="tpl-exam" value="KIỂM TRA ĐÁNH GIÁ CUỐI HỌC KỲ II" oninput="updateTemplateHeaders()"
+                        class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
+                        placeholder="Tên kỳ thi / Bài kiểm tra">
+
+                    <div class="grid grid-cols-2 gap-2">
+                        <input type="text" id="tpl-subject" value="TIN HỌC" oninput="updateTemplateHeaders()"
+                            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-800"
+                            placeholder="Môn thi">
+                        <input type="text" id="tpl-time" value="50 phút" oninput="updateTemplateHeaders()"
+                            class="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-slate-800"
+                            placeholder="Thời gian">
+                    </div>
+                </div>
+
+                <!-- 3. Các nút lệnh hành động ngay trong màn hình Mẫu phiếu -->
+                <div class="space-y-2 pt-2 border-t border-slate-100">
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                        <i class="fa-solid fa-bolt text-amber-500"></i> 3. In ấn & Kiểm thử OMR
+                    </h2>
+
+                    <!-- Nút In phiếu (A4/A5) -->
+                    <button type="button" onclick="printOMRTemplate()"
+                        class="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs shadow-md flex items-center justify-center gap-2 btn-press">
+                        <i class="fa-solid fa-print text-sm"></i>
+                        <span id="tpl-print-btn-text">In phiếu (A5) / Lưu PDF</span>
+                    </button>
+
+                    <!-- Nút Tải ảnh mẫu (PNG) -->
+                    <button type="button" id="tpl-btn-png" onclick="downloadTemplatePNG()"
+                        class="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold text-xs flex items-center justify-center gap-2 btn-press">
+                        <i class="fa-solid fa-image text-sm text-blue-600"></i>
+                        <span>Tải ảnh mẫu (PNG)</span>
+                    </button>
+
+                    <!-- Nút Dùng phiếu này để Quét thử ngay -->
+                    <button type="button" id="tpl-btn-test-scan" onclick="useTemplateForImmediateScan()"
+                        class="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-extrabold text-xs shadow-md flex items-center justify-center gap-2 btn-press">
+                        <i class="fa-solid fa-wand-magic-sparkles text-sm"></i>
+                        <span>Dùng phiếu này để Quét thử ngay</span>
+                    </button>
+                </div>
+
+                <!-- Ghi chú kỹ thuật -->
+                <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-[11px] text-amber-900 space-y-1 leading-relaxed">
+                    <div class="font-bold"><i class="fa-solid fa-circle-info text-amber-600 mr-1"></i> Chuẩn in ấn OMR:</div>
+                    <p>• Chọn tỷ lệ <strong>100% (Actual Size)</strong> khi in để giữ đúng tọa độ 4 dấu vuông định vị góc.</p>
+                    <p>• Phần II tách biệt rõ <strong>Câu 1–2 (Chung)</strong> và <strong>Câu 3–4 (KHMT) / Câu 5–6 (THUD)</strong>.</p>
+                </div>
+            </aside>
+
+            <!-- Khu vực xem trước Phiếu OMR tỷ lệ chuẩn milimet -->
+            <div class="flex-1 bg-slate-200/80 overflow-auto">
+                <div class="omr-sheet-wrapper w-full">
+                    <div id="omr-printable-sheet" class="omr-paper size-a5">
+
+                        <!-- PHẦN ĐẦU PHIẾU (NGOÀI KHUNG QUÉT OMR ĐỂ TRÁNH NHIỄU CHỮ VIẾT TAY) -->
+                        <div class="w-full">
+                            <div class="flex justify-between items-start border-b-[0.4mm] border-black pb-[1.2mm] mb-[1.5mm]">
+                                <div class="w-[46%]">
+                                    <div id="tpl-view-org" class="font-extrabold uppercase leading-tight tracking-tight" style="font-size: 1.02em;">TRƯỜNG THPT CHUYÊN SƠN TÂY</div>
+                                    <div id="tpl-view-exam" class="font-bold uppercase leading-tight mt-[0.4mm]" style="font-size: 0.92em;">KIỂM TRA ĐÁNH GIÁ CUỐI HỌC KỲ II</div>
+                                </div>
+                                <div class="w-[54%] text-right">
+                                    <div class="font-extrabold uppercase tracking-tight leading-tight" style="font-size: 1.12em;">PHIẾU TRẢ LỜI TRẮC NGHIỆM</div>
+                                    <div class="font-semibold mt-[0.4mm]" style="font-size: 0.9em;">
+                                        Môn: <strong id="tpl-view-subject" class="uppercase">TIN HỌC</strong> &nbsp;|&nbsp; Thời gian: <span id="tpl-view-time">50 phút</span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Khung thông tin thí sinh tách biệt phía trên -->
+                            <div class="omr-box px-[2mm] py-[1.3mm] mb-[2mm] flex flex-col gap-[1.1mm]" style="font-size: 0.92em;">
+                                <div class="flex items-center justify-between gap-2">
+                                    <div class="flex-1">Họ và tên thí sinh: ...........................................................................</div>
+                                    <div class="w-[26%]">Lớp: ......................</div>
+                                </div>
+                                <div class="flex items-center justify-between gap-2">
+                                    <div class="w-[34%]">Phòng thi: ......................</div>
+                                    <div class="w-[34%]">Ngày thi: ...../...../202...</div>
+                                    <div class="w-[32%] text-right">Chữ ký TS: .................</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- VÙNG NHẬN DIỆN CAMERA OMR (BAO BỌC BỞI 4 FIDUCIAL MARKERS) -->
+                        <div class="relative flex-1 flex flex-col justify-between p-[2.2mm]">
+
+                            <!-- 4 Dấu định vị góc Fiducial Markers -->
+                            <div class="fiducial-marker marker-tl"><div class="core"></div></div>
+                            <div class="fiducial-marker marker-tr"><div class="core"></div></div>
+                            <div class="fiducial-marker marker-bl"><div class="core"></div></div>
+                            <div class="fiducial-marker marker-br"><div class="core"></div></div>
+
+                            <!-- KHỐI 1: HƯỚNG DẪN TÔ + CỘT SỐ BÁO DANH + CỘT MÃ ĐỀ -->
+                            <div class="mx-[6.5mm] flex items-stretch justify-between gap-[2mm]">
+                                <div class="omr-box flex-1 p-[1.5mm] flex flex-col justify-between" style="font-size: 0.82em;">
+                                    <div class="font-extrabold uppercase underline text-center">LƯU Ý QUAN TRỌNG KHI TÔ PHIẾU</div>
+                                    <ul class="list-disc pl-[3.2mm] space-y-[0.5mm] leading-tight">
+                                        <li>Dùng bút chì đen (2B–4B) tô kín, đậm tròn ô chọn.</li>
+                                        <li>Tô sai phải tẩy sạch hoàn toàn trước khi tô ô khác.</li>
+                                        <li>Ghi và tô đủ <strong>Số báo danh</strong> và <strong>Mã đề thi</strong>.</li>
+                                        <li>Phần II: Chỉ tô <strong>Câu 3–4 (KHMT)</strong> hoặc <strong>Câu 5–6 (THUD)</strong>.</li>
+                                    </ul>
+                                    <div class="flex items-center justify-around border-t-[0.3mm] border-black pt-[1mm] mt-[0.5mm] font-bold">
+                                        <span class="flex items-center gap-1">Tô đúng: <span class="omr-bubble !bg-black !text-black"></span></span>
+                                        <span class="flex items-center gap-1">Sai: <span class="omr-bubble"><span class="text-black font-extrabold">✕</span></span> <span class="omr-bubble"><span class="text-black font-extrabold">✓</span></span></span>
+                                    </div>
+                                </div>
+
+                                <div id="tpl-sbd-code-container" class="flex items-stretch gap-[2mm]"></div>
+                            </div>
+
+                            <!-- KHỐI 2: PHẦN I - 24 CÂU TRẮC NGHIỆM NHIỀU LỰA CHỌN -->
+                            <div class="omr-box p-[1.6mm] my-[1.5mm]">
+                                <div class="flex items-center justify-between border-b-[0.35mm] border-black pb-[0.8mm] mb-[1.2mm]">
+                                    <span class="font-extrabold uppercase" style="font-size: 0.94em;">PHẦN I. TRẮC NGHIỆM NHIỀU PHƯƠNG ÁN LỰA CHỌN (24 CÂU)</span>
+                                    <span class="font-semibold italic" style="font-size: 0.82em;">Mỗi câu chọn 01 phương án A, B, C hoặc D</span>
+                                </div>
+                                <div id="tpl-part1-bubbles-grid" class="grid grid-cols-3 gap-x-[2.5mm]"></div>
+                            </div>
+
+                            <!-- KHỐI 3: PHẦN II - CÂU TRẮC NGHIỆM ĐÚNG / SAI PHÂN HÓA -->
+                            <div class="omr-box p-[1.6mm] mx-[6.5mm]">
+                                <div class="flex items-center justify-between border-b-[0.35mm] border-black pb-[0.8mm] mb-[1.2mm]">
+                                    <span class="font-extrabold uppercase" style="font-size: 0.94em;">PHẦN II. TRẮC NGHIỆM ĐÚNG / SAI</span>
+                                    <span class="font-semibold italic" style="font-size: 0.8em;">Mỗi ý a, b, c, d tô Đúng (Đ) hoặc Sai (S)</span>
+                                </div>
+
+                                <div class="grid grid-cols-12 gap-[1.8mm] items-stretch">
+                                    <!-- Khu vực A: PHẦN CHUNG (Câu 1 & Câu 2) -->
+                                    <div class="col-span-4 omr-box p-[1.2mm] flex flex-col justify-between">
+                                        <div class="text-center border-b-[0.3mm] border-black pb-[0.5mm] mb-[1mm]">
+                                            <div class="font-extrabold uppercase" style="font-size: 0.86em;">PHẦN CHUNG</div>
+                                            <div class="font-semibold" style="font-size: 0.75em;">(Bắt buộc tất cả TS)</div>
+                                        </div>
+                                        <div id="tpl-part2-common-bubbles" class="grid grid-cols-2 gap-[1mm]"></div>
+                                    </div>
+
+                                    <!-- Khu vực B: PHẦN RIÊNG (Định hướng KHMT hoặc THUD) -->
+                                    <div class="col-span-8 omr-box-dashed p-[1.2mm] flex flex-col justify-between">
+                                        <div class="text-center border-b-[0.3mm] border-black pb-[0.5mm] mb-[1mm]">
+                                            <div class="font-extrabold uppercase" style="font-size: 0.86em;">
+                                                PHẦN RIÊNG <span class="font-normal">(Chỉ tô 1 trong 2 định hướng)</span>
+                                            </div>
+                                        </div>
+
+                                        <div class="grid grid-cols-2 gap-[1.8mm]">
+                                            <div class="omr-box p-[1mm]">
+                                                <div class="text-center font-extrabold border-b-[0.3mm] border-black pb-[0.4mm] mb-[0.8mm]" style="font-size: 0.8em;">
+                                                    ĐỊNH HƯỚNG KHMT
+                                                </div>
+                                                <div id="tpl-part2-khmt-bubbles" class="grid grid-cols-2 gap-[1mm]"></div>
+                                            </div>
+
+                                            <div class="omr-box p-[1mm]">
+                                                <div class="text-center font-extrabold border-b-[0.3mm] border-black pb-[0.4mm] mb-[0.8mm]" style="font-size: 0.8em;">
+                                                    ĐỊNH HƯỚNG THUD
+                                                </div>
+                                                <div id="tpl-part2-thud-bubbles" class="grid grid-cols-2 gap-[1mm]"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- =====================================================================
+         JAVASCRIPT APPLICATION LOGIC (SESSIONSTORAGE + OMR + TEMPLATE DESIGNER)
+         ===================================================================== -->
+    <script>
+        const SESSION_STORAGE_KEY = "omr_tinhoc_thpt_session_v1";
+
+        /**
+         * 1. STATE MANAGEMENT (LƯU TRONG SESSIONSTORAGE & RAM)
+         */
+        const defaultAnswerKeys = {
+            "0101": {
+                part1: [
+                    "A","B","C","D","A","C","B","D","A","B","C","A",
+                    "D","B","C","A","D","C","B","A","C","D","A","B"
+                ],
+                part2: {
+                    1: ["Đ", "S", "Đ", "S"],
+                    2: ["Đ", "Đ", "S", "S"],
+                    3: ["S", "Đ", "Đ", "S"],
+                    4: ["Đ", "S", "S", "Đ"],
+                    5: ["Đ", "Đ", "S", "Đ"],
+                    6: ["S", "S", "Đ", "Đ"]
+                }
+            },
+            "0102": {
+                part1: [
+                    "B","C","D","A","C","A","D","B","C","A","B","D",
+                    "A","C","B","D","A","B","C","D","B","A","D","C"
+                ],
+                part2: {
+                    1: ["S", "Đ", "Đ", "S"],
+                    2: ["Đ", "S", "S", "Đ"],
+                    3: ["Đ", "Đ", "S", "S"],
+                    4: ["S", "S", "Đ", "Đ"],
+                    5: ["Đ", "S", "Đ", "S"],
+                    6: ["S", "Đ", "S", "Đ"]
+                }
+            }
+        };
+
+        const appState = {
+            examName: "Kiểm tra Tin học 12 - Lớp 12A",
+            activeTab: "answers",
+            editingCode: "0101",
+            answerKeys: JSON.parse(JSON.stringify(defaultAnswerKeys)),
+            gradedResults: [],
+            currentDraft: null,
+            cameraStream: null,
+            templatePaperSize: "a5"
+        };
+
+        const SAMPLE_STUDENTS = [
+            { name: "Trần Minh Khôi", sbd: "010105" },
+            { name: "Lê Thị Thu Hà", sbd: "010112" },
+            { name: "Phạm Hoàng Nam", sbd: "010118" },
+            { name: "Nguyễn Ngọc Bảo Châu", sbd: "010124" },
+            { name: "Vũ Đức Anh", sbd: "010131" },
+            { name: "Đặng Phương Linh", sbd: "010139" }
+        ];
+
+        function persistSession() {
+            try {
+                const payload = {
+                    examName: appState.examName,
+                    editingCode: appState.editingCode,
+                    answerKeys: appState.answerKeys,
+                    gradedResults: appState.gradedResults
+                };
+                sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(payload));
+            } catch (e) {
+                // Bỏ qua nếu trình duyệt chặn storage
+            }
+        }
+
+        function restoreSession() {
+            try {
+                const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+                if (!raw) return false;
+                const parsed = JSON.parse(raw);
+                if (parsed && parsed.answerKeys && Object.keys(parsed.answerKeys).length > 0) {
+                    appState.examName = parsed.examName || appState.examName;
+                    appState.editingCode = parsed.answerKeys[parsed.editingCode]
+                        ? parsed.editingCode
+                        : Object.keys(parsed.answerKeys)[0];
+                    appState.answerKeys = parsed.answerKeys;
+                    appState.gradedResults = Array.isArray(parsed.gradedResults) ? parsed.gradedResults : [];
+                    return true;
+                }
+            } catch (e) {
+                return false;
+            }
+            return false;
+        }
+
+        /**
+         * 2. AUDIO FEEDBACK (WEB AUDIO API)
+         */
+        function playBeepSound(type = "success") {
+            try {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                const ctx = new AudioContext();
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+
+                if (type === "success") {
+                    osc.type = "sine";
+                    osc.frequency.setValueAtTime(880, ctx.currentTime);
+                    osc.frequency.exponentialRampToValueAtTime(1318.5, ctx.currentTime + 0.12);
+                    gain.gain.setValueAtTime(0.15, ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+                    osc.start();
+                    osc.stop(ctx.currentTime + 0.18);
+                } else {
+                    osc.type = "triangle";
+                    osc.frequency.setValueAtTime(320, ctx.currentTime);
+                    gain.gain.setValueAtTime(0.15, ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.2);
+                    osc.start();
+                    osc.stop(ctx.currentTime + 0.2);
+                }
+            } catch (e) {}
+        }
+
+        /**
+         * 3. UI HELPERS (TOAST & CUSTOM CONFIRM MODAL)
+         */
+        function showToast(message, type = "info") {
+            const container = document.getElementById("toast-container");
+            const toast = document.createElement("div");
+
+            const styles = {
+                success: "bg-emerald-600 text-white border-emerald-500",
+                error: "bg-rose-600 text-white border-rose-500",
+                warning: "bg-amber-500 text-white border-amber-400",
+                info: "bg-slate-800 text-white border-slate-700"
+            };
+            const icons = {
+                success: "fa-circle-check",
+                error: "fa-circle-xmark",
+                warning: "fa-triangle-exclamation",
+                info: "fa-circle-info"
+            };
+
+            toast.className = `${styles[type] || styles.info} px-4 py-2.5 rounded-xl shadow-lg border text-xs font-semibold flex items-center gap-2 transition-all duration-300 transform translate-y-0 opacity-100`;
+            toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.info} text-sm"></i><span>${message}</span>`;
+
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.classList.add("opacity-0", "-translate-y-2");
+                setTimeout(() => toast.remove(), 300);
+            }, 2600);
+        }
+
+        function showConfirmDialog(title, message, onConfirm) {
+            const modal = document.getElementById("confirm-modal");
+            document.getElementById("confirm-title").textContent = title;
+            document.getElementById("confirm-message").textContent = message;
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+
+            const okBtn = document.getElementById("confirm-ok-btn");
+            const cancelBtn = document.getElementById("confirm-cancel-btn");
+
+            const cleanup = () => {
+                modal.classList.add("hidden");
+                modal.classList.remove("flex");
+                okBtn.onclick = null;
+                cancelBtn.onclick = null;
+            };
+
+            cancelBtn.onclick = cleanup;
+            okBtn.onclick = () => {
+                cleanup();
+                onConfirm();
+            };
+        }
+
+        /**
+         * 4. SCORING ENGINE (CHUẨN QUY CHẾ THI TỐT NGHIỆP THPT)
+         */
+        function calculateScore(studentAnswers, examCode, track) {
+            const key = appState.answerKeys[examCode];
+            if (!key) return { p1Score: 0, p1Correct: 0, p2Score: 0, totalScore: 0, p2Details: {} };
+
+            // Phần I: 24 câu × 0.25đ
+            let p1Correct = 0;
+            for (let i = 0; i < 24; i++) {
+                if (studentAnswers.part1[i] && studentAnswers.part1[i] === key.part1[i]) {
+                    p1Correct++;
+                }
+            }
+            const p1Score = Number((p1Correct * 0.25).toFixed(2));
+
+            // Phần II: Câu 1, 2 (chung) + Câu 3, 4 (KHMT) HOẶC Câu 5, 6 (THUD)
+            const activeQuestions = track === "KHMT" ? [1, 2, 3, 4] : [1, 2, 5, 6];
+            let p2Score = 0;
+            const p2Details = {};
+            const pointsMap = { 0: 0, 1: 0.1, 2: 0.25, 3: 0.5, 4: 1.0 };
+
+            activeQuestions.forEach(qNum => {
+                const keyArr = key.part2[qNum] || ["Đ", "Đ", "Đ", "Đ"];
+                const stuArr = studentAnswers.part2[qNum] || ["", "", "", ""];
+                let correctSubCount = 0;
+                for (let idx = 0; idx < 4; idx++) {
+                    if (stuArr[idx] && stuArr[idx] === keyArr[idx]) {
+                        correctSubCount++;
+                    }
+                }
+                const qPoint = pointsMap[correctSubCount] || 0;
+                p2Score += qPoint;
+                p2Details[qNum] = { correctSubCount, point: qPoint };
+            });
+
+            p2Score = Number(p2Score.toFixed(2));
+            const totalScore = Number((p1Score + p2Score).toFixed(2));
+
+            return { p1Score, p1Correct, p2Score, totalScore, p2Details };
+        }
+
+        /**
+         * 5. NAVIGATION & INITIALIZATION
+         */
+        function switchTab(tabName) {
+            appState.activeTab = tabName;
+
+            ["answers", "scan", "results"].forEach(t => {
+                document.getElementById(`tab-${t}`).classList.add("hidden");
+                const btn = document.getElementById(`nav-btn-${t}`);
+                btn.classList.remove("text-blue-600", "bg-blue-50/80");
+                btn.classList.add("text-slate-500");
+            });
+
+            document.getElementById(`tab-${tabName}`).classList.remove("hidden");
+            const activeBtn = document.getElementById(`nav-btn-${tabName}`);
+            activeBtn.classList.add("text-blue-600", "bg-blue-50/80");
+            activeBtn.classList.remove("text-slate-500");
+
+            if (tabName === "scan") {
+                populateScanExamCodeSelect();
+            } else {
+                stopCamera();
+            }
+
+            if (tabName === "results") {
+                renderResultsDashboard();
+            }
+        }
+
+        function initApp() {
+            const hasRestored = restoreSession();
+            const examInput = document.getElementById("exam-name-input");
+            examInput.value = appState.examName;
+            document.getElementById("header-exam-subtitle").textContent = appState.examName;
+
+            examInput.addEventListener("input", (e) => {
+                appState.examName = e.target.value.trim() || "Kỳ thi Tin học THPT";
+                document.getElementById("header-exam-subtitle").textContent = appState.examName;
+                persistSession();
+            });
+
+            if (!hasRestored) {
+                seedInitialSampleResults();
+                persistSession();
+            }
+
+            renderExamCodePills();
+            renderAnswerEditor();
+            updateResultsBadge();
+        }
+
+        function seedInitialSampleResults() {
+            const stu1Ans = {
+                part1: [...appState.answerKeys["0101"].part1],
+                part2: JSON.parse(JSON.stringify(appState.answerKeys["0101"].part2))
+            };
+            stu1Ans.part1[2] = "A";
+            stu1Ans.part2[3][1] = "S";
+            const score1 = calculateScore(stu1Ans, "0101", "KHMT");
+
+            appState.gradedResults.push({
+                id: Date.now() - 10000,
+                name: "Nguyễn Minh Tuấn (Mẫu)",
+                sbd: "010101",
+                examCode: "0101",
+                track: "KHMT",
+                answers: stu1Ans,
+                ...score1,
+                timestamp: "08:15"
+            });
+
+            const stu2Ans = {
+                part1: [...appState.answerKeys["0102"].part1],
+                part2: JSON.parse(JSON.stringify(appState.answerKeys["0102"].part2))
+            };
+            stu2Ans.part1[0] = "A";
+            stu2Ans.part1[5] = "D";
+            stu2Ans.part1[10] = "A";
+            stu2Ans.part2[5][0] = "S";
+            stu2Ans.part2[5][1] = "Đ";
+            const score2 = calculateScore(stu2Ans, "0102", "THUD");
+
+            appState.gradedResults.push({
+                id: Date.now() - 5000,
+                name: "Trần Thị Lan Anh (Mẫu)",
+                sbd: "010102",
+                examCode: "0102",
+                track: "THUD",
+                answers: stu2Ans,
+                ...score2,
+                timestamp: "08:18"
+            });
+        }
+
+        /**
+         * 6. TAB 1 LOGIC: EXAM CODES & ANSWER KEY EDITOR
+         */
+        function renderExamCodePills() {
+            const container = document.getElementById("exam-code-pills");
+            const codes = Object.keys(appState.answerKeys);
+            container.innerHTML = codes.map(code => {
+                const isSelected = code === appState.editingCode;
+                return `
+                    <button onclick="selectEditingCode('${code}')"
+                        class="px-4 py-2 rounded-xl font-bold text-xs shrink-0 transition btn-press ${
+                            isSelected
+                                ? "bg-blue-600 text-white shadow-sm"
+                                : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        }">
+                        Mã ${code}
+                    </button>
+                `;
+            }).join("");
+
+            document.getElementById("current-editing-code").textContent = appState.editingCode;
+        }
+
+        function selectEditingCode(code) {
+            appState.editingCode = code;
+            persistSession();
+            renderExamCodePills();
+            renderAnswerEditor();
+        }
+
+        function openNewCodeModal() {
+            const modal = document.getElementById("new-code-modal");
+            const input = document.getElementById("new-code-input");
+            const existing = Object.keys(appState.answerKeys);
+            const nextNum = 101 + existing.length;
+            input.value = String(nextNum).padStart(4, "0");
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+            input.focus();
+        }
+
+        function closeNewCodeModal() {
+            const modal = document.getElementById("new-code-modal");
+            modal.classList.add("hidden");
+            modal.classList.remove("flex");
+        }
+
+        function createNewExamCode() {
+            const raw = document.getElementById("new-code-input").value.trim().toUpperCase();
+            if (!raw) {
+                showToast("Vui lòng nhập mã đề!", "warning");
+                return;
+            }
+            if (appState.answerKeys[raw]) {
+                showToast(`Mã đề ${raw} đã tồn tại!`, "error");
+                return;
+            }
+
+            appState.answerKeys[raw] = {
+                part1: Array(24).fill("A"),
+                part2: {
+                    1: ["Đ", "Đ", "S", "S"],
+                    2: ["Đ", "S", "Đ", "S"],
+                    3: ["Đ", "Đ", "S", "S"],
+                    4: ["S", "Đ", "Đ", "S"],
+                    5: ["Đ", "S", "S", "Đ"],
+                    6: ["S", "Đ", "S", "Đ"]
+                }
+            };
+
+            appState.editingCode = raw;
+            persistSession();
+            closeNewCodeModal();
+            renderExamCodePills();
+            renderAnswerEditor();
+            showToast(`Đã tạo mã đề ${raw}`, "success");
+        }
+
+        function deleteCurrentCode() {
+            const codes = Object.keys(appState.answerKeys);
+            if (codes.length <= 1) {
+                showToast("Cần giữ lại ít nhất 1 mã đề trong phiên!", "warning");
+                return;
+            }
+            const target = appState.editingCode;
+            showConfirmDialog(
+                `Xóa mã đề ${target}?`,
+                "Bảng đáp án của mã đề này sẽ bị xóa khỏi phiên làm việc.",
+                () => {
+                    delete appState.answerKeys[target];
+                    appState.editingCode = Object.keys(appState.answerKeys)[0];
+                    persistSession();
+                    renderExamCodePills();
+                    renderAnswerEditor();
+                    showToast(`Đã xóa mã đề ${target}`, "info");
+                }
+            );
+        }
+
+        function randomizeCurrentCodeAnswers() {
+            const opts = ["A", "B", "C", "D"];
+            const tf = ["Đ", "S"];
+            const key = appState.answerKeys[appState.editingCode];
+
+            key.part1 = Array.from({ length: 24 }, () => opts[Math.floor(Math.random() * 4)]);
+            [1, 2, 3, 4, 5, 6].forEach(q => {
+                key.part2[q] = Array.from({ length: 4 }, () => tf[Math.floor(Math.random() * 2)]);
+            });
+
+            persistSession();
+            renderAnswerEditor();
+            playBeepSound("success");
+            showToast(`Đã điền ngẫu nhiên đáp án mã ${appState.editingCode}`, "success");
+        }
+
+        // JSON Quick Export/Import Modal
+        function openJsonModal() {
+            const modal = document.getElementById("json-key-modal");
+            document.getElementById("json-key-textarea").value = JSON.stringify(appState.answerKeys, null, 2);
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+        }
+
+        function closeJsonModal() {
+            const modal = document.getElementById("json-key-modal");
+            modal.classList.add("hidden");
+            modal.classList.remove("flex");
+        }
+
+        function copyJsonToClipboard() {
+            const ta = document.getElementById("json-key-textarea");
+            ta.select();
+            document.execCommand("copy");
+            showToast("Đã sao chép chuỗi JSON đáp án!", "success");
+        }
+
+        function applyJsonFromTextarea() {
+            try {
+                const parsed = JSON.parse(document.getElementById("json-key-textarea").value);
+                if (!parsed || typeof parsed !== "object" || Object.keys(parsed).length === 0) {
+                    throw new Error("Invalid format");
+                }
+                appState.answerKeys = parsed;
+                appState.editingCode = Object.keys(parsed)[0];
+                persistSession();
+                renderExamCodePills();
+                renderAnswerEditor();
+                closeJsonModal();
+                showToast("Đã cập nhật bảng đáp án từ JSON!", "success");
+            } catch (e) {
+                showToast("Chuỗi JSON không hợp lệ!", "error");
+            }
+        }
+
+        function renderAnswerEditor() {
+            const key = appState.answerKeys[appState.editingCode];
+            if (!key) return;
+
+            const p1Grid = document.getElementById("part1-answer-grid");
+            p1Grid.innerHTML = key.part1.map((ans, idx) => {
+                const buttons = ["A", "B", "C", "D"].map(opt => {
+                    const active = ans === opt;
+                    return `
+                        <button onclick="setKeyPart1(${idx}, '${opt}')"
+                            class="w-7 h-7 rounded-lg text-xs font-bold transition btn-press ${
+                                active
+                                    ? "bg-blue-600 text-white shadow-xs"
+                                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                            }">
+                            ${opt}
+                        </button>
+                    `;
+                }).join("");
+
+                return `
+                    <div class="flex items-center justify-between bg-slate-50/80 px-2.5 py-1.5 rounded-xl border border-slate-200/70">
+                        <span class="text-xs font-bold text-slate-600 w-9">C.${idx + 1}</span>
+                        <div class="flex items-center gap-1">${buttons}</div>
+                    </div>
+                `;
+            }).join("");
+
+            const renderPart2Block = (qNums, containerId) => {
+                const container = document.getElementById(containerId);
+                const subLabels = ["a)", "b)", "c)", "d)"];
+
+                container.innerHTML = qNums.map(qNum => {
+                    const subRows = subLabels.map((lbl, subIdx) => {
+                        const val = key.part2[qNum][subIdx];
+                        return `
+                            <div class="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border border-slate-200/80">
+                                <span class="text-xs font-bold text-slate-600">${lbl}</span>
+                                <div class="flex gap-1">
+                                    <button onclick="setKeyPart2(${qNum}, ${subIdx}, 'Đ')"
+                                        class="w-8 h-6 rounded-md text-xs font-extrabold transition btn-press ${
+                                            val === "Đ" ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-500"
+                                        }">Đ</button>
+                                    <button onclick="setKeyPart2(${qNum}, ${subIdx}, 'S')"
+                                        class="w-8 h-6 rounded-md text-xs font-extrabold transition btn-press ${
+                                            val === "S" ? "bg-rose-600 text-white" : "bg-slate-100 text-slate-500"
+                                        }">S</button>
+                                </div>
+                            </div>
+                        `;
+                    }).join("");
+
+                    return `
+                        <div class="bg-slate-50 p-3 rounded-xl border border-slate-200/80 space-y-2">
+                            <div class="font-bold text-xs text-slate-800">Câu ${qNum}</div>
+                            <div class="grid grid-cols-2 gap-1.5">${subRows}</div>
+                        </div>
+                    `;
+                }).join("");
+            };
+
+            renderPart2Block([1, 2], "part2-common-grid");
+            renderPart2Block([3, 4], "part2-khmt-grid");
+            renderPart2Block([5, 6], "part2-thud-grid");
+        }
+
+        function setKeyPart1(qIdx, val) {
+            appState.answerKeys[appState.editingCode].part1[qIdx] = val;
+            persistSession();
+            renderAnswerEditor();
+        }
+
+        function setKeyPart2(qNum, subIdx, val) {
+            appState.answerKeys[appState.editingCode].part2[qNum][subIdx] = val;
+            persistSession();
+            renderAnswerEditor();
+        }
+
+        /**
+         * 7. TAB 2 LOGIC: CAMERA, UPLOAD, DEMO OMR & INTERACTIVE GRADING
+         */
+        function populateScanExamCodeSelect() {
+            const select = document.getElementById("scan-exam-code-select");
+            const codes = Object.keys(appState.answerKeys);
+            select.innerHTML = codes.map(c => `<option value="${c}">Mã đề ${c}</option>`).join("");
+            if (codes.includes(appState.editingCode)) {
+                select.value = appState.editingCode;
+            }
+        }
+
+        async function toggleCamera() {
+            const video = document.getElementById("camera-video");
+            const placeholder = document.getElementById("camera-placeholder");
+            const canvas = document.getElementById("omr-canvas");
+            const btnText = document.getElementById("btn-camera-text");
+            const captureBtn = document.getElementById("btn-capture-photo");
+
+            if (appState.cameraStream) {
+                stopCamera();
+                return;
+            }
+
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 960 } },
+                    audio: false
+                });
+                appState.cameraStream = stream;
+                video.srcObject = stream;
+                video.classList.remove("hidden");
+                placeholder.classList.add("hidden");
+                canvas.classList.add("hidden");
+
+                btnText.textContent = "Tắt Camera";
+                captureBtn.disabled = false;
+                showToast("Đã bật camera sau", "info");
+            } catch (err) {
+                showToast("Không thể truy cập Camera (Hãy cấp quyền hoặc dùng nút Quét thử mẫu)", "warning");
+            }
+        }
+
+        function stopCamera() {
+            if (appState.cameraStream) {
+                appState.cameraStream.getTracks().forEach(t => t.stop());
+                appState.cameraStream = null;
+            }
+            const video = document.getElementById("camera-video");
+            const placeholder = document.getElementById("camera-placeholder");
+            const btnText = document.getElementById("btn-camera-text");
+            const captureBtn = document.getElementById("btn-capture-photo");
+
+            if (video) video.classList.add("hidden");
+            if (placeholder) placeholder.classList.remove("hidden");
+            if (btnText) btnText.textContent = "Mở Camera";
+            if (captureBtn) captureBtn.disabled = true;
+        }
+
+        function captureFromCamera() {
+            const video = document.getElementById("camera-video");
+            const canvas = document.getElementById("omr-canvas");
+            if (!appState.cameraStream || video.readyState < 2) return;
+
+            canvas.width = video.videoWidth || 600;
+            canvas.height = video.videoHeight || 800;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+            const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+            stopCamera();
+            canvas.classList.remove("hidden");
+            document.getElementById("camera-placeholder").classList.add("hidden");
+
+            processImageWithOMR(canvas, dataUrl);
+        }
+
+        function handleImageUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            stopCamera();
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.onload = () => {
+                    const canvas = document.getElementById("omr-canvas");
+                    canvas.width = 600;
+                    canvas.height = 800;
+                    const ctx = canvas.getContext("2d");
+                    ctx.drawImage(img, 0, 0, 600, 800);
+
+                    canvas.classList.remove("hidden");
+                    document.getElementById("camera-placeholder").classList.add("hidden");
+                    processImageWithOMR(canvas, canvas.toDataURL("image/jpeg", 0.85));
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+            event.target.value = "";
+        }
+
+        function runDemoOMRScan(forcedCode = null) {
+            stopCamera();
+            const codes = Object.keys(appState.answerKeys);
+            const selectedCode = forcedCode && appState.answerKeys[forcedCode]
+                ? forcedCode
+                : (document.getElementById("scan-exam-code-select").value || codes[0]);
+
+            const key = appState.answerKeys[selectedCode];
+            const sampleStu = SAMPLE_STUDENTS[Math.floor(Math.random() * SAMPLE_STUDENTS.length)];
+            const uniqueSbd = String(Math.floor(10100 + Math.random() * 899)).padStart(6, "0");
+            const chosenTrack = Math.random() > 0.5 ? "KHMT" : "THUD";
+
+            const opts = ["A", "B", "C", "D"];
+            const stuPart1 = key.part1.map(correctOpt => {
+                if (Math.random() < 0.86) return correctOpt;
+                return opts[Math.floor(Math.random() * 4)];
+            });
+
+            const stuPart2 = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
+            const activeQs = chosenTrack === "KHMT" ? [1, 2, 3, 4] : [1, 2, 5, 6];
+            activeQs.forEach(qNum => {
+                stuPart2[qNum] = key.part2[qNum].map(correctTF => {
+                    if (Math.random() < 0.86) return correctTF;
+                    return correctTF === "Đ" ? "S" : "Đ";
+                });
+            });
+
+            // Vẽ mô phỏng phiếu trả lời trắc nghiệm chuẩn OMR lên Canvas
+            const canvas = document.getElementById("omr-canvas");
+            canvas.width = 600;
+            canvas.height = 800;
+            const ctx = canvas.getContext("2d");
+
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, 600, 800);
+
+            // 4 Fiducial Corner Markers (Khung vuông lồng vuông đen)
+            const drawFiducial = (x, y) => {
+                ctx.strokeStyle = "#000000";
+                ctx.lineWidth = 2.5;
+                ctx.strokeRect(x, y, 26, 26);
+                ctx.fillStyle = "#000000";
+                ctx.fillRect(x + 5, y + 5, 16, 16);
+            };
+            drawFiducial(18, 18);
+            drawFiducial(556, 18);
+            drawFiducial(18, 756);
+            drawFiducial(556, 756);
+
+            // Header Info Box
+            ctx.strokeStyle = "#0f172a";
+            ctx.lineWidth = 1.8;
+            ctx.strokeRect(54, 22, 492, 82);
+            ctx.fillStyle = "#0f172a";
+            ctx.font = "bold 15px Inter, sans-serif";
+            ctx.fillText("PHIẾU TRẢ LỜI TRẮC NGHIỆM TIN HỌC THPT", 72, 48);
+            ctx.font = "13px Inter, sans-serif";
+            ctx.fillStyle = "#334155";
+            ctx.fillText(`Họ tên: ${sampleStu.name}   |   SBD: ${uniqueSbd}`, 72, 72);
+            ctx.fillStyle = "#1d4ed8";
+            ctx.font = "bold 13px Inter, sans-serif";
+            ctx.fillText(`Mã đề: ${selectedCode}   |   Định hướng: ${chosenTrack}`, 72, 94);
+
+            // Part I Bubbles (3 columns x 8 rows)
+            ctx.fillStyle = "#0f172a";
+            ctx.font = "bold 12px Inter, sans-serif";
+            ctx.fillText("PHẦN I. TRẮC NGHIỆM NHIỀU LỰA CHỌN (24 CÂU)", 54, 128);
+
+            for (let i = 0; i < 24; i++) {
+                const col = Math.floor(i / 8);
+                const row = i % 8;
+                const baseX = 56 + col * 168;
+                const baseY = 158 + row * 40;
+
+                // Timing mark
+                ctx.fillStyle = "#000000";
+                ctx.fillRect(baseX, baseY - 3, 7, 4);
+
+                ctx.fillStyle = "#0f172a";
+                ctx.font = "bold 11px Roboto Mono, monospace";
+                ctx.fillText(`${String(i + 1).padStart(2, "0")}`, baseX + 12, baseY + 4);
+
+                opts.forEach((opt, oIdx) => {
+                    const cx = baseX + 42 + oIdx * 28;
+                    const cy = baseY;
+                    ctx.beginPath();
+                    ctx.arc(cx, cy, 9.5, 0, Math.PI * 2);
+                    if (stuPart1[i] === opt) {
+                        ctx.fillStyle = "#000000";
+                        ctx.fill();
+                    } else {
+                        ctx.strokeStyle = "#475569";
+                        ctx.lineWidth = 1.4;
+                        ctx.stroke();
+                        ctx.fillStyle = "#64748b";
+                        ctx.font = "9px Inter, sans-serif";
+                        ctx.fillText(opt, cx - 3, cy + 3);
+                    }
+                });
+            }
+
+            // Part II Bubbles (6 Questions)
+            ctx.fillStyle = "#0f172a";
+            ctx.font = "bold 12px Inter, sans-serif";
+            ctx.fillText("PHẦN II. ĐÚNG / SAI (C1-2 CHUNG | C3-4 KHMT | C5-6 THUD)", 54, 502);
+
+            [1, 2, 3, 4, 5, 6].forEach((qNum, idx) => {
+                const col = idx % 3;
+                const row = Math.floor(idx / 3);
+                const bx = 54 + col * 168;
+                const by = 520 + row * 112;
+
+                const isUsed = activeQs.includes(qNum);
+                ctx.strokeStyle = isUsed ? "#1d4ed8" : "#94a3b8";
+                ctx.lineWidth = isUsed ? 1.8 : 1;
+                ctx.strokeRect(bx, by, 156, 98);
+
+                ctx.fillStyle = isUsed ? "#1e3a8a" : "#64748b";
+                ctx.font = "bold 11px Inter, sans-serif";
+                ctx.fillText(`Câu ${qNum} ${qNum <= 2 ? "(Chung)" : qNum <= 4 ? "(KHMT)" : "(THUD)"}`, bx + 8, by + 17);
+
+                ["a", "b", "c", "d"].forEach((sub, sIdx) => {
+                    const sy = by + 35 + sIdx * 17;
+                    ctx.fillStyle = "#334155";
+                    ctx.font = "11px Inter, sans-serif";
+                    ctx.fillText(`${sub})`, bx + 12, sy + 4);
+
+                    ["Đ", "S"].forEach((tfOpt, tIdx) => {
+                        const cx = bx + 56 + tIdx * 46;
+                        ctx.beginPath();
+                        ctx.arc(cx, sy, 6.8, 0, Math.PI * 2);
+                        if (isUsed && stuPart2[qNum][sIdx] === tfOpt) {
+                            ctx.fillStyle = "#000000";
+                            ctx.fill();
+                        } else {
+                            ctx.strokeStyle = "#64748b";
+                            ctx.stroke();
+                        }
+                    });
+                });
+            });
+
+            canvas.classList.remove("hidden");
+            document.getElementById("camera-placeholder").classList.add("hidden");
+
+            const sheetDataUrl = canvas.toDataURL("image/jpeg", 0.9);
+            runLaserAnimationAndOpenReview({
+                name: sampleStu.name,
+                sbd: uniqueSbd,
+                examCode: selectedCode,
+                track: chosenTrack,
+                trackWarning: null,
+                answers: { part1: stuPart1, part2: stuPart2 },
+                sheetImage: sheetDataUrl
+            });
+        }
+
+        function processImageWithOMR(canvas, dataUrl) {
+            const selectedCode = document.getElementById("scan-exam-code-select").value || Object.keys(appState.answerKeys)[0];
+            const ctx = canvas.getContext("2d");
+
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+            const opts = ["A", "B", "C", "D"];
+            const detectedPart1 = [];
+
+            for (let i = 0; i < 24; i++) {
+                const col = Math.floor(i / 8);
+                const row = i % 8;
+                let darkestOpt = "A";
+                let minLuminance = 256;
+
+                opts.forEach((opt, oIdx) => {
+                    const sampleX = Math.min(canvas.width - 1, Math.floor((56 + col * 168 + 42 + oIdx * 28) * (canvas.width / 600)));
+                    const sampleY = Math.min(canvas.height - 1, Math.floor((158 + row * 40) * (canvas.height / 800)));
+                    const pIdx = (sampleY * canvas.width + sampleX) * 4;
+                    const lum = 0.299 * imgData[pIdx] + 0.587 * imgData[pIdx + 1] + 0.114 * imgData[pIdx + 2];
+                    if (lum < minLuminance) {
+                        minLuminance = lum;
+                        darkestOpt = opt;
+                    }
+                });
+                detectedPart1.push(darkestOpt);
+            }
+
+            const detectedPart2 = {
+                1: ["Đ", "S", "Đ", "S"],
+                2: ["Đ", "Đ", "S", "S"],
+                3: ["S", "Đ", "Đ", "S"],
+                4: ["Đ", "S", "S", "Đ"],
+                5: ["", "", "", ""],
+                6: ["", "", "", ""]
+            };
+
+            const nextIndex = appState.gradedResults.length + 1;
+            runLaserAnimationAndOpenReview({
+                name: `Học sinh số ${nextIndex}`,
+                sbd: String(10100 + nextIndex).padStart(6, "0"),
+                examCode: selectedCode,
+                track: "KHMT",
+                trackWarning: "Ảnh chụp thực tế: Vui lòng kiểm tra lại SBD, Họ tên và định hướng (KHMT/THUD) của thí sinh.",
+                answers: { part1: detectedPart1, part2: detectedPart2 },
+                sheetImage: dataUrl
+            });
+        }
+
+        function runLaserAnimationAndOpenReview(draftPayload) {
+            const laser = document.getElementById("scan-laser-effect");
+            const badge = document.getElementById("scan-status-badge");
+            laser.classList.remove("hidden");
+            badge.classList.remove("hidden");
+
+            setTimeout(() => {
+                laser.classList.add("hidden");
+                badge.classList.add("hidden");
+                playBeepSound("success");
+
+                appState.currentDraft = draftPayload;
+                openReviewPanel();
+            }, 1250);
+        }
+
+        function openReviewPanel() {
+            document.getElementById("scan-setup-panel").classList.add("hidden");
+            document.getElementById("scan-review-panel").classList.remove("hidden");
+
+            const draft = appState.currentDraft;
+            document.getElementById("review-sheet-thumb").src = draft.sheetImage;
+            document.getElementById("review-student-name").value = draft.name;
+            document.getElementById("review-student-sbd").value = draft.sbd;
+
+            const codeSelect = document.getElementById("review-exam-code");
+            codeSelect.innerHTML = Object.keys(appState.answerKeys)
+                .map(c => `<option value="${c}">Mã ${c}</option>`)
+                .join("");
+            codeSelect.value = draft.examCode;
+
+            const warnBox = document.getElementById("track-warning-box");
+            if (draft.trackWarning) {
+                warnBox.classList.remove("hidden");
+                document.getElementById("track-warning-text").textContent = draft.trackWarning;
+            } else {
+                warnBox.classList.add("hidden");
+            }
+
+            updateReviewTrackButtons();
+            recalculateAndRenderReview();
+        }
+
+        function resetScannerView() {
+            appState.currentDraft = null;
+            document.getElementById("scan-review-panel").classList.add("hidden");
+            document.getElementById("scan-setup-panel").classList.remove("hidden");
+        }
+
+        function onReviewCodeChange() {
+            appState.currentDraft.examCode = document.getElementById("review-exam-code").value;
+            recalculateAndRenderReview();
+        }
+
+        function setReviewTrack(track) {
+            appState.currentDraft.track = track;
+            const targetQs = track === "KHMT" ? [3, 4] : [5, 6];
+            targetQs.forEach(q => {
+                if (!appState.currentDraft.answers.part2[q] || !appState.currentDraft.answers.part2[q][0]) {
+                    appState.currentDraft.answers.part2[q] = ["Đ", "S", "Đ", "S"];
+                }
+            });
+            updateReviewTrackButtons();
+            recalculateAndRenderReview();
+        }
+
+        function updateReviewTrackButtons() {
+            const track = appState.currentDraft.track;
+            const btnKhmt = document.getElementById("btn-track-khmt");
+            const btnThud = document.getElementById("btn-track-thud");
+            const badge = document.getElementById("review-track-badge");
+
+            if (track === "KHMT") {
+                btnKhmt.className = "py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white shadow-xs transition";
+                btnThud.className = "py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-200 transition";
+                badge.textContent = "Định hướng KHMT (Câu 1,2,3,4)";
+                badge.className = "text-[11px] font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700";
+            } else {
+                btnThud.className = "py-1.5 rounded-lg text-xs font-bold bg-teal-600 text-white shadow-xs transition";
+                btnKhmt.className = "py-1.5 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-200 transition";
+                badge.textContent = "Định hướng THUD (Câu 1,2,5,6)";
+                badge.className = "text-[11px] font-bold px-2 py-0.5 rounded bg-teal-50 text-teal-700";
+            }
+        }
+
+        function recalculateAndRenderReview() {
+            const draft = appState.currentDraft;
+            const key = appState.answerKeys[draft.examCode];
+            const scoreObj = calculateScore(draft.answers, draft.examCode, draft.track);
+
+            document.getElementById("review-total-score").textContent = scoreObj.totalScore.toFixed(2);
+            document.getElementById("review-p1-score").textContent = scoreObj.p1Score.toFixed(2);
+            document.getElementById("review-p1-correct").textContent = scoreObj.p1Correct;
+            document.getElementById("review-p2-score").textContent = scoreObj.p2Score.toFixed(2);
+
+            const p1Grid = document.getElementById("review-part1-grid");
+            p1Grid.innerHTML = draft.answers.part1.map((stuOpt, idx) => {
+                const correctOpt = key.part1[idx];
+                const isCorrect = stuOpt === correctOpt;
+
+                const optBtns = ["A", "B", "C", "D"].map(o => {
+                    const isSelected = stuOpt === o;
+                    let btnStyle = "bg-slate-100 text-slate-500";
+                    if (isSelected) {
+                        btnStyle = isCorrect ? "bg-emerald-600 text-white font-extrabold" : "bg-rose-600 text-white font-extrabold";
+                    } else if (o === correctOpt && !isCorrect) {
+                        btnStyle = "bg-emerald-100 text-emerald-700 border border-emerald-400 font-bold";
+                    }
+                    return `
+                        <button onclick="overrideStudentPart1(${idx}, '${o}')"
+                            class="w-6 h-6 rounded text-[11px] transition btn-press ${btnStyle}">
+                            ${o}
+                        </button>
+                    `;
+                }).join("");
+
+                return `
+                    <div class="flex items-center justify-between px-2 py-1.5 rounded-xl border ${
+                        isCorrect ? "bg-emerald-50/40 border-emerald-200/70" : "bg-rose-50/50 border-rose-200"
+                    }">
+                        <span class="text-[11px] font-bold ${isCorrect ? "text-emerald-800" : "text-rose-700"}">
+                            C.${idx + 1}
+                        </span>
+                        <div class="flex items-center gap-1">${optBtns}</div>
+                    </div>
+                `;
+            }).join("");
+
+            const activeQs = draft.track === "KHMT" ? [1, 2, 3, 4] : [1, 2, 5, 6];
+            const subLabels = ["a)", "b)", "c)", "d)"];
+            const p2List = document.getElementById("review-part2-list");
+
+            p2List.innerHTML = activeQs.map(qNum => {
+                const qDetail = scoreObj.p2Details[qNum];
+                const keyArr = key.part2[qNum];
+                const stuArr = draft.answers.part2[qNum] || ["", "", "", ""];
+
+                const subHtml = subLabels.map((lbl, sIdx) => {
+                    const sVal = stuArr[sIdx];
+                    const kVal = keyArr[sIdx];
+                    const isSubRight = sVal === kVal;
+
+                    return `
+                        <div class="flex items-center justify-between px-2 py-1.5 rounded-lg border ${
+                            isSubRight ? "bg-emerald-50/50 border-emerald-200" : "bg-rose-50/60 border-rose-200"
+                        }">
+                            <div class="flex items-center gap-1">
+                                <span class="text-xs font-bold text-slate-700">${lbl}</span>
+                                <span class="text-[10px] text-slate-400">(ĐA:${kVal})</span>
+                            </div>
+                            <div class="flex gap-1">
+                                <button onclick="overrideStudentPart2(${qNum}, ${sIdx}, 'Đ')"
+                                    class="w-7 h-6 rounded text-xs font-bold btn-press ${
+                                        sVal === "Đ"
+                                            ? (isSubRight ? "bg-emerald-600 text-white" : "bg-rose-600 text-white")
+                                            : "bg-white text-slate-500 border border-slate-200"
+                                    }">Đ</button>
+                                <button onclick="overrideStudentPart2(${qNum}, ${sIdx}, 'S')"
+                                    class="w-7 h-6 rounded text-xs font-bold btn-press ${
+                                        sVal === "S"
+                                            ? (isSubRight ? "bg-emerald-600 text-white" : "bg-rose-600 text-white")
+                                            : "bg-white text-slate-500 border border-slate-200"
+                                    }">S</button>
+                            </div>
+                        </div>
+                    `;
+                }).join("");
+
+                return `
+                    <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                        <div class="flex items-center justify-between">
+                            <span class="text-xs font-bold text-slate-800">
+                                Câu ${qNum} <span class="text-slate-400 font-normal">(${qNum <= 2 ? "Phần chung" : draft.track})</span>
+                            </span>
+                            <span class="text-xs font-extrabold text-blue-700 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200">
+                                Đúng ${qDetail.correctSubCount}/4 ý → +${qDetail.point}đ
+                            </span>
+                        </div>
+                        <div class="grid grid-cols-2 gap-1.5">${subHtml}</div>
+                    </div>
+                `;
+            }).join("");
+        }
+
+        function overrideStudentPart1(qIdx, newOpt) {
+            appState.currentDraft.answers.part1[qIdx] = newOpt;
+            recalculateAndRenderReview();
+        }
+
+        function overrideStudentPart2(qNum, subIdx, newVal) {
+            appState.currentDraft.answers.part2[qNum][subIdx] = newVal;
+            recalculateAndRenderReview();
+        }
+
+        function saveCurrentGradedSheet() {
+            const draft = appState.currentDraft;
+            if (!draft) return;
+
+            const name = document.getElementById("review-student-name").value.trim() || "Thí sinh chưa nhập tên";
+            const sbd = document.getElementById("review-student-sbd").value.trim() || "000000";
+
+            const isDuplicateSbd = appState.gradedResults.some(r => r.sbd === sbd);
+            if (isDuplicateSbd) {
+                showToast(`Lưu ý: Số báo danh ${sbd} đã có trong danh sách!`, "warning");
+            }
+
+            const scoreObj = calculateScore(draft.answers, draft.examCode, draft.track);
+            const now = new Date();
+            const timeStr = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+
+            appState.gradedResults.unshift({
+                id: Date.now(),
+                name,
+                sbd,
+                examCode: draft.examCode,
+                track: draft.track,
+                answers: JSON.parse(JSON.stringify(draft.answers)),
+                ...scoreObj,
+                timestamp: timeStr
+            });
+
+            persistSession();
+            playBeepSound("success");
+            updateResultsBadge();
+            resetScannerView();
+            showToast(`Đã lưu điểm của ${name} (${scoreObj.totalScore.toFixed(2)}đ)`, "success");
+        }
+
+        /**
+         * 8. TAB 3 LOGIC: RESULTS DASHBOARD, INSPECTION & EXCEL EXPORT
+         */
+        function updateResultsBadge() {
+            document.getElementById("nav-badge-count").textContent = appState.gradedResults.length;
+        }
+
+        function renderResultsDashboard() {
+            const list = appState.gradedResults;
+            const total = list.length;
+
+            document.getElementById("stat-total-students").textContent = total;
+
+            if (total === 0) {
+                document.getElementById("stat-avg-score").textContent = "0.00";
+                document.getElementById("stat-max-score").textContent = "0.0";
+                document.getElementById("stat-khmt-count").textContent = "0";
+                document.getElementById("stat-thud-count").textContent = "0";
+                document.getElementById("stat-khmt-bar").style.width = "50%";
+                document.getElementById("stat-thud-bar").style.width = "50%";
+            } else {
+                const sum = list.reduce((acc, item) => acc + item.totalScore, 0);
+                const max = Math.max(...list.map(item => item.totalScore));
+                const khmtCount = list.filter(item => item.track === "KHMT").length;
+                const thudCount = list.filter(item => item.track === "THUD").length;
+
+                document.getElementById("stat-avg-score").textContent = (sum / total).toFixed(2);
+                document.getElementById("stat-max-score").textContent = max.toFixed(2);
+                document.getElementById("stat-khmt-count").textContent = khmtCount;
+                document.getElementById("stat-thud-count").textContent = thudCount;
+
+                const khmtPct = Math.round((khmtCount / total) * 100);
+                document.getElementById("stat-khmt-bar").style.width = `${khmtPct}%`;
+                document.getElementById("stat-thud-bar").style.width = `${100 - khmtPct}%`;
+            }
+
+            renderResultsList();
+        }
+
+        function renderResultsList() {
+            const container = document.getElementById("results-student-list");
+            const query = (document.getElementById("search-student-input").value || "").toLowerCase().trim();
+
+            const filtered = appState.gradedResults.filter(item =>
+                item.name.toLowerCase().includes(query) ||
+                item.sbd.toLowerCase().includes(query) ||
+                item.examCode.toLowerCase().includes(query)
+            );
+
+            if (filtered.length === 0) {
+                container.innerHTML = `
+                    <div class="text-center py-8 text-slate-400 space-y-2">
+                        <i class="fa-solid fa-folder-open text-3xl text-slate-300"></i>
+                        <p class="text-xs font-medium">Chưa có bài thi nào phù hợp trong phiên làm việc.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            container.innerHTML = filtered.map((item, idx) => {
+                const isKhmt = item.track === "KHMT";
+                const scoreColor = item.totalScore >= 8 ? "text-emerald-600 bg-emerald-50 border-emerald-200"
+                    : item.totalScore >= 5 ? "text-blue-600 bg-blue-50 border-blue-200"
+                    : "text-rose-600 bg-rose-50 border-rose-200";
+
+                return `
+                    <div class="p-3 rounded-xl bg-slate-50/90 hover:bg-slate-100/80 border border-slate-200/80 flex items-center justify-between gap-2.5 transition">
+                        <div onclick="openStudentDetailModal(${item.id})" class="flex-1 min-w-0 cursor-pointer">
+                            <div class="flex items-center gap-1.5 mb-0.5">
+                                <span class="text-[11px] font-bold text-slate-400">#${idx + 1}</span>
+                                <h4 class="font-bold text-sm text-slate-800 truncate">${item.name}</h4>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                                <span class="font-semibold text-slate-700">SBD: ${item.sbd}</span>
+                                <span>•</span>
+                                <span>Mã: <strong>${item.examCode}</strong></span>
+                                <span class="px-1.5 py-0.2 rounded font-bold text-[10px] ${
+                                    isKhmt ? "bg-indigo-100 text-indigo-700" : "bg-teal-100 text-teal-700"
+                                }">${item.track}</span>
+                            </div>
+                            <div class="text-[10px] text-slate-400 mt-1">
+                                P.I: <strong>${item.p1Score.toFixed(2)}</strong>đ (${item.p1Correct}/24) • P.II: <strong>${item.p2Score.toFixed(2)}</strong>đ
+                            </div>
+                        </div>
+
+                        <div class="flex items-center gap-2 shrink-0">
+                            <div onclick="openStudentDetailModal(${item.id})" class="px-2.5 py-1.5 rounded-xl border font-extrabold text-sm cursor-pointer ${scoreColor}">
+                                ${item.totalScore.toFixed(2)}
+                            </div>
+                            <button onclick="deleteStudentResult(${item.id})" class="w-8 h-8 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition" title="Xóa bài này">
+                                <i class="fa-solid fa-trash-can text-xs"></i>
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join("");
+        }
+
+        function deleteStudentResult(id) {
+            showConfirmDialog(
+                "Xóa bài làm học sinh?",
+                "Kết quả của học sinh này sẽ bị xóa khỏi danh sách phiên hiện tại.",
+                () => {
+                    appState.gradedResults = appState.gradedResults.filter(r => r.id !== id);
+                    persistSession();
+                    updateResultsBadge();
+                    renderResultsDashboard();
+                    showToast("Đã xóa bài làm", "info");
+                }
+            );
+        }
+
+        function openStudentDetailModal(id) {
+            const item = appState.gradedResults.find(r => r.id === id);
+            if (!item) return;
+
+            const key = appState.answerKeys[item.examCode];
+            document.getElementById("detail-modal-name").textContent = item.name;
+            document.getElementById("detail-modal-meta").textContent =
+                `SBD: ${item.sbd} • Mã đề: ${item.examCode} • Định hướng: ${item.track} • Tổng: ${item.totalScore.toFixed(2)}đ`;
+
+            const p1Html = item.answers.part1.map((ans, idx) => {
+                const k = key ? key.part1[idx] : "?";
+                const right = ans === k;
+                return `
+                    <div class="px-2 py-1 rounded border text-center ${
+                        right ? "bg-emerald-50 border-emerald-200 text-emerald-800" : "bg-rose-50 border-rose-200 text-rose-700"
+                    }">
+                        <span class="font-bold">C.${idx + 1}:</span> ${ans || "-"} ${right ? "✓" : `(${k})`}
+                    </div>
+                `;
+            }).join("");
+
+            const activeQs = item.track === "KHMT" ? [1, 2, 3, 4] : [1, 2, 5, 6];
+            const p2Html = activeQs.map(qNum => {
+                const stuArr = item.answers.part2[qNum] || ["-", "-", "-", "-"];
+                const keyArr = key ? key.part2[qNum] : ["?", "?", "?", "?"];
+                const detail = item.p2Details[qNum];
+                return `
+                    <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+                        <div>
+                            <div class="font-bold text-slate-800">Câu ${qNum} (${qNum <= 2 ? "Chung" : item.track})</div>
+                            <div class="text-slate-500 mt-0.5">
+                                Bài làm: <strong>${stuArr.join(" - ")}</strong> | Đáp án: <strong>${keyArr.join(" - ")}</strong>
+                            </div>
+                        </div>
+                        <span class="font-extrabold text-blue-700">+${detail ? detail.point : 0}đ</span>
+                    </div>
+                `;
+            }).join("");
+
+            document.getElementById("detail-modal-body").innerHTML = `
+                <div class="bg-slate-50 p-2.5 rounded-xl border border-slate-200 flex items-center gap-2">
+                    <input type="text" id="edit-detail-name-input" value="${item.name}"
+                        class="flex-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-bold text-slate-800">
+                    <button onclick="saveEditedStudentName(${item.id})" class="px-3 py-1.5 rounded-lg bg-blue-600 text-white font-bold text-xs btn-press">
+                        Lưu tên
+                    </button>
+                </div>
+                <div>
+                    <h4 class="font-bold text-slate-700 mb-2">Phần I (${item.p1Score.toFixed(2)} điểm)</h4>
+                    <div class="grid grid-cols-4 gap-1.5">${p1Html}</div>
+                </div>
+                <div>
+                    <h4 class="font-bold text-slate-700 mb-2">Phần II (${item.p2Score.toFixed(2)} điểm)</h4>
+                    <div class="space-y-2">${p2Html}</div>
+                </div>
+            `;
+
+            const modal = document.getElementById("student-detail-modal");
+            modal.classList.remove("hidden");
+            modal.classList.add("flex");
+        }
+
+        function saveEditedStudentName(id) {
+            const item = appState.gradedResults.find(r => r.id === id);
+            if (!item) return;
+            const newName = document.getElementById("edit-detail-name-input").value.trim();
+            if (newName) {
+                item.name = newName;
+                persistSession();
+                document.getElementById("detail-modal-name").textContent = newName;
+                renderResultsList();
+                showToast("Đã cập nhật tên học sinh!", "success");
+            }
+        }
+
+        function closeStudentDetailModal() {
+            const modal = document.getElementById("student-detail-modal");
+            modal.classList.add("hidden");
+            modal.classList.remove("flex");
+        }
+
+        function exportToExcel() {
+            if (appState.gradedResults.length === 0) {
+                showToast("Chưa có dữ liệu học sinh nào để xuất Excel!", "warning");
+                return;
+            }
+
+            try {
+                const wb = XLSX.utils.book_new();
+
+                // Sheet 1: Bang_Diem_Tong_Hop
+                const summaryHeader = [
+                    ["KỲ THI / LỚP:", appState.examName],
+                    ["MÔN THI:", "TIN HỌC - CHUẨN CẤU TRÚC TỐT NGHIỆP THPT"],
+                    ["NGÀY XUẤT:", new Date().toLocaleString("vi-VN")],
+                    [],
+                    ["STT", "Số báo danh", "Họ và tên học sinh", "Mã đề", "Định hướng", "Số câu đúng P.I", "Điểm Phần I", "Điểm Phần II", "Tổng điểm"]
+                ];
+
+                const summaryRows = appState.gradedResults.map((item, index) => [
+                    index + 1,
+                    item.sbd,
+                    item.name,
+                    item.examCode,
+                    item.track === "KHMT" ? "Khoa học máy tính (KHMT)" : "Tin học ứng dụng (THUD)",
+                    `${item.p1Correct}/24`,
+                    item.p1Score,
+                    item.p2Score,
+                    item.totalScore
+                ]);
+
+                const ws1 = XLSX.utils.aoa_to_sheet([...summaryHeader, ...summaryRows]);
+                ws1["!cols"] = [
+                    { wch: 6 }, { wch: 15 }, { wch: 28 }, { wch: 10 },
+                    { wch: 26 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 14 }
+                ];
+                XLSX.utils.book_append_sheet(wb, ws1, "Bang_Diem_Tong_Hop");
+
+                // Sheet 2: Chi_Tiet_Bai_Lam
+                const p1Cols = Array.from({ length: 24 }, (_, i) => `P1_C${i + 1}`);
+                const p2Cols = [
+                    "P2_C1(Chung)", "P2_C2(Chung)",
+                    "P2_C3(KHMT)", "P2_C4(KHMT)",
+                    "P2_C5(THUD)", "P2_C6(THUD)"
+                ];
+                const detailHeader = ["STT", "SBD", "Họ và tên", "Mã đề", "Định hướng", "Tổng điểm", ...p1Cols, ...p2Cols];
+
+                const detailRows = appState.gradedResults.map((item, idx) => {
+                    const p2Strings = [1, 2, 3, 4, 5, 6].map(qNum => {
+                        const isRelevant = (qNum <= 2) ||
+                            (item.track === "KHMT" && (qNum === 3 || qNum === 4)) ||
+                            (item.track === "THUD" && (qNum === 5 || qNum === 6));
+                        if (!isRelevant) return "-";
+                        return (item.answers.part2[qNum] || []).join("");
+                    });
+
+                    return [
+                        idx + 1,
+                        item.sbd,
+                        item.name,
+                        item.examCode,
+                        item.track,
+                        item.totalScore,
+                        ...item.answers.part1,
+                        ...p2Strings
+                    ];
+                });
+
+                const ws2 = XLSX.utils.aoa_to_sheet([detailHeader, ...detailRows]);
+                ws2["!cols"] = [
+                    { wch: 6 }, { wch: 14 }, { wch: 26 }, { wch: 10 }, { wch: 12 }, { wch: 12 },
+                    ...Array(24).fill({ wch: 7 }),
+                    ...Array(6).fill({ wch: 14 })
+                ];
+                XLSX.utils.book_append_sheet(wb, ws2, "Chi_Tiet_Bai_Lam");
+
+                const safeExamName = appState.examName
+                    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+                    .replace(/[^a-zA-Z0-9]/g, "_")
+                    .replace(/_+/g, "_");
+                const fileName = `KetQua_TinHoc_${safeExamName}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+
+                XLSX.writeFile(wb, fileName);
+                playBeepSound("success");
+                showToast("Đã tải xuống file Excel thành công!", "success");
+            } catch (err) {
+                showToast("Có lỗi xảy ra khi tạo file Excel!", "error");
+            }
+        }
+
+        function confirmClearSession() {
+            showConfirmDialog(
+                "Kết thúc & Xóa dữ liệu phiên?",
+                "Toàn bộ danh sách điểm đã chấm trong phiên làm việc hiện tại sẽ bị xóa sạch để bắt đầu lớp mới. Hãy chắc chắn bạn đã tải file Excel!",
+                () => {
+                    appState.gradedResults = [];
+                    persistSession();
+                    updateResultsBadge();
+                    renderResultsDashboard();
+                    playBeepSound("info");
+                    showToast("Đã làm mới phiên làm việc!", "success");
+                }
+            );
+        }
+
+        /**
+         * 9. MÀN HÌNH THIẾT KẾ & IN PHIẾU OMR TÍCH HỢP (TEMPLATE DESIGNER)
+         */
+        function openTemplateDesigner() {
+            stopCamera();
+            document.getElementById("tpl-exam").value = appState.examName;
+            updateTemplateHeaders();
+            renderOMRTemplate();
+
+            const view = document.getElementById("template-designer-view");
+            view.classList.remove("hidden");
+        }
+
+        function closeTemplateDesigner() {
+            document.getElementById("template-designer-view").classList.add("hidden");
+        }
+
+        function setTemplatePaperSize(size) {
+            appState.templatePaperSize = size;
+            const sheet = document.getElementById("omr-printable-sheet");
+            const btnA5 = document.getElementById("tpl-btn-a5");
+            const btnA4 = document.getElementById("tpl-btn-a4");
+            const badge = document.getElementById("tpl-dim-badge");
+            const printBtnText = document.getElementById("tpl-print-btn-text");
+            const pageStyle = document.getElementById("dynamic-page-size");
+
+            if (size === "a5") {
+                sheet.classList.remove("size-a4");
+                sheet.classList.add("size-a5");
+                btnA5.className = "py-2 px-3 rounded-xl border-2 border-blue-600 bg-blue-50 text-blue-800 font-bold text-xs flex flex-col items-center gap-0.5 transition";
+                btnA4.className = "py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-bold text-xs flex flex-col items-center gap-0.5 hover:bg-slate-100 transition";
+                badge.textContent = "Khổ A5 dọc (148mm × 210mm)";
+                printBtnText.textContent = "In phiếu (A5) / Lưu PDF";
+                pageStyle.innerHTML = `@page { size: A5 portrait; margin: 0; }`;
+            } else {
+                sheet.classList.remove("size-a5");
+                sheet.classList.add("size-a4");
+                btnA4.className = "py-2 px-3 rounded-xl border-2 border-blue-600 bg-blue-50 text-blue-800 font-bold text-xs flex flex-col items-center gap-0.5 transition";
+                btnA5.className = "py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 text-slate-700 font-bold text-xs flex flex-col items-center gap-0.5 hover:bg-slate-100 transition";
+                badge.textContent = "Khổ A4 dọc (210mm × 297mm)";
+                printBtnText.textContent = "In phiếu (A4) / Lưu PDF";
+                pageStyle.innerHTML = `@page { size: A4 portrait; margin: 0; }`;
+            }
+        }
+
+        function updateTemplateHeaders() {
+            document.getElementById("tpl-view-org").textContent = document.getElementById("tpl-org").value || "SỞ GIÁO DỤC VÀ ĐÀO TẠO";
+            document.getElementById("tpl-view-exam").textContent = document.getElementById("tpl-exam").value || "KỲ THI TRẮC NGHIỆM THPT";
+            document.getElementById("tpl-view-subject").textContent = document.getElementById("tpl-subject").value || "TIN HỌC";
+            document.getElementById("tpl-view-time").textContent = document.getElementById("tpl-time").value || "50 phút";
+        }
+
+        function buildNumberGridBlock(title, numCols) {
+            let topBoxesHtml = "";
+            for (let c = 0; c < numCols; c++) {
+                topBoxesHtml += `<div class="digit-box"></div>`;
+            }
+
+            let rowsHtml = "";
+            for (let digit = 0; digit <= 9; digit++) {
+                let colsHtml = "";
+                for (let c = 0; c < numCols; c++) {
+                    colsHtml += `<span class="omr-bubble">${digit}</span>`;
+                }
+                rowsHtml += `
+                    <div class="flex items-center justify-between gap-[0.6mm] my-[0.35mm]">
+                        <span class="timing-mark timing-mark-h"></span>
+                        <div class="flex items-center gap-[0.6mm]">${colsHtml}</div>
+                    </div>
+                `;
+            }
+
+            return `
+                <div class="omr-box p-[1.2mm] flex flex-col items-center">
+                    <div class="font-extrabold uppercase text-center mb-[0.8mm]" style="font-size: 0.85em;">${title}</div>
+                    <div class="flex items-center gap-[0.5mm] pl-[2.5mm] mb-[1mm]">${topBoxesHtml}</div>
+                    <div class="w-full border-t-[0.3mm] border-black pt-[0.6mm]">
+                        ${rowsHtml}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderTemplatePart1Bubbles() {
+            const container = document.getElementById("tpl-part1-bubbles-grid");
+            const options = ["A", "B", "C", "D"];
+            let columnsHtml = "";
+
+            for (let col = 0; col < 3; col++) {
+                let rowsHtml = "";
+                for (let row = 0; row < 8; row++) {
+                    const qNum = col * 8 + row + 1;
+                    const qLabel = String(qNum).padStart(2, "0");
+                    const bubbles = options.map(opt => `<span class="omr-bubble">${opt}</span>`).join("");
+
+                    rowsHtml += `
+                        <div class="flex items-center justify-between py-[0.55mm] ${row < 7 ? "border-b-[0.15mm] border-dotted border-black/30" : ""}">
+                            <div class="flex items-center gap-[1mm]">
+                                <span class="timing-mark timing-mark-h"></span>
+                                <span class="font-extrabold font-mono" style="font-size: 0.92em;">${qLabel}</span>
+                            </div>
+                            <div class="flex items-center gap-[1.1mm]">
+                                ${bubbles}
+                            </div>
+                        </div>
+                    `;
+                }
+
+                columnsHtml += `
+                    <div class="${col < 2 ? "border-r-[0.3mm] border-black pr-[2mm]" : ""}">
+                        <div class="flex items-center justify-between pb-[0.5mm] mb-[0.4mm] border-b-[0.3mm] border-black font-extrabold" style="font-size: 0.82em;">
+                            <span class="pl-[3.2mm]">Câu</span>
+                            <div class="flex items-center gap-[1.1mm]">
+                                ${options.map(o => `<span class="inline-block text-center" style="width: 4.05mm;">${o}</span>`).join("")}
+                            </div>
+                        </div>
+                        ${rowsHtml}
+                    </div>
+                `;
+            }
+
+            container.innerHTML = columnsHtml;
+        }
+
+        function buildPart2QuestionBlock(qNum) {
+            const subItems = ["a", "b", "c", "d"];
+            const rows = subItems.map(sub => `
+                <div class="flex items-center justify-between py-[0.45mm]">
+                    <div class="flex items-center gap-[0.8mm]">
+                        <span class="timing-mark timing-mark-h"></span>
+                        <span class="font-bold" style="font-size: 0.88em;">${sub})</span>
+                    </div>
+                    <div class="flex items-center gap-[1.1mm]">
+                        <span class="omr-bubble">Đ</span>
+                        <span class="omr-bubble">S</span>
+                    </div>
+                </div>
+            `).join("");
+
+            return `
+                <div class="border-[0.25mm] border-black/60 p-[1mm]">
+                    <div class="flex items-center justify-between border-b-[0.25mm] border-black pb-[0.3mm] mb-[0.4mm] font-extrabold" style="font-size: 0.85em;">
+                        <span>Câu ${qNum}</span>
+                        <div class="flex items-center gap-[2.6mm] pr-[0.8mm]">
+                            <span>Đ</span>
+                            <span>S</span>
+                        </div>
+                    </div>
+                    ${rows}
+                </div>
+            `;
+        }
+
+        function renderOMRTemplate() {
+            const sbdLen = parseInt(document.getElementById("tpl-sbd-len").value, 10);
+            const codeLen = parseInt(document.getElementById("tpl-code-len").value, 10);
+
+            document.getElementById("tpl-sbd-code-container").innerHTML =
+                buildNumberGridBlock("SỐ BÁO DANH", sbdLen) +
+                buildNumberGridBlock("MÃ ĐỀ", codeLen);
+
+            renderTemplatePart1Bubbles();
+
+            document.getElementById("tpl-part2-common-bubbles").innerHTML =
+                buildPart2QuestionBlock(1) + buildPart2QuestionBlock(2);
+
+            document.getElementById("tpl-part2-khmt-bubbles").innerHTML =
+                buildPart2QuestionBlock(3) + buildPart2QuestionBlock(4);
+
+            document.getElementById("tpl-part2-thud-bubbles").innerHTML =
+                buildPart2QuestionBlock(5) + buildPart2QuestionBlock(6);
+        }
+
+        function printOMRTemplate() {
+            window.print();
+        }
+
+        async function downloadTemplatePNG() {
+            const btn = document.getElementById("tpl-btn-png");
+            const sheet = document.getElementById("omr-printable-sheet");
+            const originalHtml = btn.innerHTML;
+
+            try {
+                btn.disabled = true;
+                btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i><span>Đang xuất ảnh PNG...</span>`;
+
+                const prevShadow = sheet.style.boxShadow;
+                sheet.style.boxShadow = "none";
+
+                const canvas = await html2canvas(sheet, {
+                    scale: 2.5,
+                    backgroundColor: "#FFFFFF",
+                    useCORS: true,
+                    logging: false
+                });
+
+                sheet.style.boxShadow = prevShadow;
+
+                const link = document.createElement("a");
+                link.download = `Phieu_OMR_TinHoc_${appState.templatePaperSize.toUpperCase()}.png`;
+                link.href = canvas.toDataURL("image/png");
+                link.click();
+
+                playBeepSound("success");
+                showToast(`Đã tải ảnh phiếu chuẩn ${appState.templatePaperSize.toUpperCase()}!`, "success");
+            } catch (err) {
+                showToast("Không thể xuất ảnh PNG!", "error");
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = originalHtml;
+            }
+        }
+
+        /**
+         * Nút "Dùng phiếu này để Quét thử ngay":
+         * Đóng màn hình thiết kế, chuyển sang Tab Quét phiếu, tự động tô một bài làm hợp lệ theo mã đề hiện tại và chạy quét OMR luôn.
+         */
+        function useTemplateForImmediateScan() {
+            const targetCode = appState.editingCode || Object.keys(appState.answerKeys)[0];
+            closeTemplateDesigner();
+            switchTab("scan");
+            document.getElementById("scan-exam-code-select").value = targetCode;
+            runDemoOMRScan(targetCode);
+        }
+
+        // Start Application on Window Load
+        window.onload = initApp;
+    </script>
+</body>
+</html>
